@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#bde4ff" />
+    <title>Цепная реакция</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><circle cx='50' cy='50' r='40' fill='%23ff5fa2'/></svg>" />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <div id="app">
+      <header id="top">
+        <button id="btn-menu" class="icon" aria-label="Уровни">☰</button>
+        <div id="title">
+          <div id="level-name"></div>
+          <div id="level-task"></div>
+        </div>
+        <button id="btn-hint" class="icon" aria-label="Подсказка">?</button>
+        <button id="btn-sound" class="icon" aria-label="Звук">🔊</button>
+      </header>
+      <main id="stage">
+        <canvas id="game"></canvas>
+        <div id="toast" class="hidden"></div>
+      </main>
+      <aside id="panel">
+        <div id="inventory"></div>
+        <div id="edit-tools" class="disabled">
+          <button id="btn-rot-l" class="tool" aria-label="Повернуть влево">⟲</button>
+          <button id="btn-rot-r" class="tool" aria-label="Повернуть вправо">⟳</button>
+          <button id="btn-del" class="tool" aria-label="Убрать деталь">✕</button>
+        </div>
+        <div id="actions">
+          <button id="btn-run" class="primary">▶ Пуск</button>
+          <button id="btn-share" class="secondary">Поделиться</button>
+        </div>
+      </aside>
+    </div>
+
+    <div id="overlay" class="hidden">
+      <div class="card" id="card"></div>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

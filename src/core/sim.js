@@ -1,0 +1,248 @@
+// Детерминированная симуляция уровня. Не зависит от DOM: работает и в браузере, и в Node.
+import Matter from 'matter-js';
+import {
+  PARTS, SPRING_SPEED, FAN_RANGE, FAN_WIDTH, FAN_ACCEL_NEAR, FAN_ACCEL_FAR,
+} from './parts.js';
+
+const { Engine, Bodies, Body, Composite, Events, Common } = Matter;
+
+export const WORLD_W = 800;
+export const WORLD_H = 800;
+export const FLOOR_Y = 780; // верх пола
+export const STEP_MS = 1000 / 60; // фиксированный шаг физики
+export const MAX_STEPS = 60 * 20; // 20 секунд на попытку
+const BASKET_HOLD = 30; // сколько шагов шар должен пролежать в корзине
+const REST_STEPS = 90; // если всё замерло столько шагов — попытка закончилась
+
+const DEG = Math.PI / 180;
+
+const COLORS = {
+  wall: '#3d4a6b',
+  plank: '#f2994a',
+  domino: ['#eb5757', '#2f80ed', '#27ae60', '#f2c94c', '#9b51e0'],
+  ball: '#56ccf2',
+  target: '#ff5fa2',
+  spring: '#27ae60',
+  fan: '#9b51e0',
+  box: '#f2c94c',
+};
+
+function rect(x, y, w, h, angleDeg, opts) {
+  return Bodies.rectangle(x, y, w, h, { angle: (angleDeg || 0) * DEG, ...opts });
+}
+
+const DYNAMIC_OPTS = {
+  ball: { density: 0.003, friction: 0.05, frictionAir: 0.002, restitution: 0.35 },
+  domino: { density: 0.002, friction: 0.15, frictionAir: 0.001, restitution: 0.05 },
+  box: { density: 0.002, friction: 0.8, frictionStatic: 1, frictionAir: 0.001, restitution: 0.1 },
+};
+const STATIC_OPTS = { isStatic: true, friction: 0.3, restitution: 0.1 };
+
+// Создаёт тело детали игрока или объекта уровня
+function makeBody(o, source, index) {
+  const a = o.a || 0;
+  let body;
+  const meta = { source, index, kind: o.type };
+  switch (o.type) {
+    case 'plank':
+      body = rect(o.x, o.y, PARTS.plank.w, PARTS.plank.h, a, { ...STATIC_OPTS, friction: 0.2 });
+      meta.color = COLORS.plank;
+      break;
+    case 'spring':
+      body = rect(o.x, o.y, PARTS.spring.w, PARTS.spring.h, a, { ...STATIC_OPTS, restitution: 0 });
+      meta.color = COLORS.spring;
+      break;
+    case 'fan':
+      body = rect(o.x, o.y, PARTS.fan.w, PARTS.fan.h, a, STATIC_OPTS);
+      meta.color = COLORS.fan;
+      break;
+    case 'domino':
+      body = rect(o.x, o.y, o.w || PARTS.domino.w, o.h || PARTS.domino.h, a, DYNAMIC_OPTS.domino);
+      meta.color = COLORS.domino[index % COLORS.domino.length];
+      break;
+    case 'ball': {
+      const r = o.r || PARTS.ball.r;
+      body = Bodies.circle(o.x, o.y, r, { ...DYNAMIC_OPTS.ball, density: o.density || DYNAMIC_OPTS.ball.density });
+      meta.color = o.target ? COLORS.target : COLORS.ball;
+      meta.target = !!o.target;
+      break;
+    }
+    case 'box':
+      body = rect(o.x, o.y, o.w, o.h, a, { ...DYNAMIC_OPTS.box, density: o.density || DYNAMIC_OPTS.box.density });
+      meta.color = COLORS.box;
+      break;
+    case 'wall':
+      body = rect(o.x, o.y, o.w, o.h, a, STATIC_OPTS);
+      meta.color = COLORS.wall;
+      break;
+    default:
+      throw new Error('Неизвестный тип: ' + o.type);
+  }
+  body.plugin = meta;
+  return body;
+}
+
+/**
+ * level: описание уровня (см. levels.js)
+ * parts: [{type, x, y, a}] — детали игрока
+ */
+export function createSim(level, parts) {
+  // Сбрасываем глобальные счётчики Matter, чтобы id тел (и порядок пар) были одинаковыми
+  Common._nextId = 0;
+  Common._seed = 0;
+
+  const engine = Engine.create({ enableSleeping: false });
+  engine.gravity.x = 0;
+  engine.gravity.y = 1;
+  engine.positionIterations = 10;
+  engine.velocityIterations = 8;
+
+  const bodies = [];
+  const add = (b) => { bodies.push(b); return b; };
+
+  // Рамка мира
+  add(rect(WORLD_W / 2, FLOOR_Y + 30, WORLD_W + 200, 60, 0, STATIC_OPTS)).plugin = { kind: 'floor', color: COLORS.wall };
+  add(rect(-30, WORLD_H / 2 - 200, 60, WORLD_H + 400, 0, STATIC_OPTS)).plugin = { kind: 'border' };
+  add(rect(WORLD_W + 30, WORLD_H / 2 - 200, 60, WORLD_H + 400, 0, STATIC_OPTS)).plugin = { kind: 'border' };
+
+  (level.walls || []).forEach((w, i) => add(makeBody({ ...w, type: 'wall' }, 'level', i)));
+  (level.objects || []).forEach((o, i) => add(makeBody(o, 'level', i)));
+
+  // Цель
+  const goal = { ...level.goal, done: false, hold: 0 };
+  let goalBody = null;
+  if (goal.type === 'basket') {
+    const t = 10;
+    const { x, y, w, h } = goal;
+    const opts = { ...STATIC_OPTS, friction: 0.6, restitution: 0 };
+    add(rect(x, y + t / 2, w + 2 * t, t, 0, opts)).plugin = { kind: 'basket' };
+    add(rect(x - w / 2 - t / 2, y - h / 2, t, h, 0, opts)).plugin = { kind: 'basket' };
+    add(rect(x + w / 2 + t / 2, y - h / 2, t, h, 0, opts)).plugin = { kind: 'basket' };
+  } else if (goal.type === 'button') {
+    goalBody = add(rect(goal.x, goal.y - 6, goal.w || 60, 12, 0, STATIC_OPTS));
+    goalBody.plugin = { kind: 'button' };
+  } else if (goal.type === 'cat') {
+    goalBody = add(rect(goal.x, goal.y - 22, 76, 44, 0, { ...STATIC_OPTS, friction: 0.5 }));
+    goalBody.plugin = { kind: 'cat' };
+  }
+
+  const placed = parts.map((p, i) => add(makeBody(p, 'player', i)));
+
+  Composite.add(engine.world, bodies);
+
+  const dynamics = bodies.filter((b) => !b.isStatic);
+  const springs = placed.filter((b) => b.plugin.kind === 'spring');
+  const fans = placed.filter((b) => b.plugin.kind === 'fan');
+  const target = dynamics.find((b) => b.plugin.target) || null;
+
+  const sim = {
+    level, parts, engine, bodies, dynamics, goal, goalBody, target,
+    steps: 0,
+    won: false,
+    winStep: -1,
+    restSteps: 0,
+    events: [], // события текущего шага для звука и эффектов
+    pendingBounces: [],
+  };
+
+  Events.on(engine, 'collisionStart', (ev) => {
+    for (const pair of ev.pairs) {
+      const a = pair.bodyA, b = pair.bodyB;
+      // Батут: запоминаем, применим после шага
+      for (const [s, o] of [[a, b], [b, a]]) {
+        if (s.plugin && s.plugin.kind === 'spring' && !o.isStatic) sim.pendingBounces.push([s, o]);
+      }
+      // Кнопка / кот
+      if (goalBody && (a === goalBody || b === goalBody)) {
+        const other = a === goalBody ? b : a;
+        if (!other.isStatic) sim.goal.done = true;
+      }
+      // Удар — для звука и пыли
+      const rv = Math.hypot(a.velocity.x - b.velocity.x, a.velocity.y - b.velocity.y);
+      if (rv > 1.5) {
+        const c = pair.collision.supports && pair.collision.supports[0];
+        const kinds = [a.plugin && a.plugin.kind, b.plugin && b.plugin.kind];
+        sim.events.push({ type: 'impact', x: c ? c.x : a.position.x, y: c ? c.y : a.position.y, speed: rv, kinds });
+      }
+    }
+  });
+
+  sim.step = () => stepSim(sim, springs, fans);
+  return sim;
+}
+
+function applyFans(sim, fans) {
+  for (const fan of fans) {
+    // Вентилятор дует «вверх» относительно своего поворота
+    const dx = Math.sin(fan.angle), dy = -Math.cos(fan.angle);
+    for (const b of sim.dynamics) {
+      const rx = b.position.x - fan.position.x, ry = b.position.y - fan.position.y;
+      const along = rx * dx + ry * dy;
+      const side = rx * -dy + ry * dx;
+      if (along > 0 && along < FAN_RANGE && Math.abs(side) < FAN_WIDTH / 2) {
+        const k = FAN_ACCEL_NEAR + (FAN_ACCEL_FAR - FAN_ACCEL_NEAR) * (along / FAN_RANGE);
+        Body.applyForce(b, b.position, { x: dx * k * b.mass, y: dy * k * b.mass });
+      }
+    }
+  }
+}
+
+function applyBounces(sim) {
+  for (const [s, o] of sim.pendingBounces) {
+    const nx = Math.sin(s.angle), ny = -Math.cos(s.angle);
+    // отскакиваем только если тело с «лицевой» стороны батута
+    const side = (o.position.x - s.position.x) * nx + (o.position.y - s.position.y) * ny;
+    if (side <= 0) continue;
+    const v = o.velocity;
+    const vn = v.x * nx + v.y * ny;
+    const tx = v.x - vn * nx, ty = v.y - vn * ny;
+    Body.setVelocity(o, { x: tx * 0.9 + nx * SPRING_SPEED, y: ty * 0.9 + ny * SPRING_SPEED });
+    sim.events.push({ type: 'bounce', x: o.position.x, y: o.position.y, speed: SPRING_SPEED });
+  }
+  sim.pendingBounces.length = 0;
+}
+
+function checkGoal(sim) {
+  const g = sim.goal;
+  if (g.type === 'basket' && sim.target) {
+    const p = sim.target.position;
+    const inside = p.x > g.x - g.w / 2 && p.x < g.x + g.w / 2 && p.y > g.y - g.h - 10 && p.y < g.y;
+    g.hold = inside ? g.hold + 1 : 0;
+    if (g.hold >= BASKET_HOLD) g.done = true;
+  }
+  if (g.done && !sim.won) {
+    sim.won = true;
+    sim.winStep = sim.steps;
+    sim.events.push({ type: 'win', x: g.x, y: g.y - (g.h || 30) / 2 });
+  }
+}
+
+function stepSim(sim, springs, fans) {
+  sim.events.length = 0;
+  applyFans(sim, fans);
+  Engine.update(sim.engine, STEP_MS);
+  applyBounces(sim);
+  checkGoal(sim);
+  sim.steps++;
+
+  // Всё замерло?
+  let moving = fans.length > 0 && sim.dynamics.some((b) => b.speed > 0.01);
+  if (!moving) moving = sim.dynamics.some((b) => b.speed > 0.08 || Math.abs(b.angularSpeed) > 0.005);
+  sim.restSteps = moving ? 0 : sim.restSteps + 1;
+}
+
+// Попытка закончилась без победы?
+export function simFailed(sim) {
+  return !sim.won && (sim.steps >= MAX_STEPS || sim.restSteps >= REST_STEPS);
+}
+
+// Прогнать уровень до конца (для проверок и поиска решений)
+export function runToEnd(level, parts, maxSteps = MAX_STEPS) {
+  const sim = createSim(level, parts);
+  while (sim.steps < maxSteps) {
+    sim.step();
+    if (sim.won) break;
+    if (simFailed(sim)) break;
+  }
+  return sim;
+}
