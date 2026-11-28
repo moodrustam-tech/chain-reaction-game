@@ -3,10 +3,14 @@
 // 2) без деталей уровень не проходится;
 // 3) симуляция детерминирована (два прогона дают одинаковый результат);
 // 4) решение переживает кодирование в ссылку и обратно и проходит уровень после декодирования.
+import { readFileSync } from 'node:fs';
 import { LEVELS } from '../src/core/levels.js';
 import { runToEnd, createSim } from '../src/core/sim.js';
 import { validateParts } from '../src/core/rules.js';
 import { encodeParts, decodeParts, buildHash, parseHash } from '../src/core/share.js';
+import { createStorage } from '../src/core/storage.js';
+import { createProgress, parseSave, SAVE_KEY, SAVE_VERSION } from '../src/core/progress.js';
+import { createSession, WIN_SCREEN_DELAY } from '../src/core/session.js';
 
 let failed = 0;
 const check = (cond, msg) => {
@@ -45,6 +49,94 @@ for (const level of LEVELS) {
 console.log('Кодирование:');
 check(decodeParts('мусор_x1.2.3_p10.20').length === 0, 'битая строка не ломает разбор');
 check(parseHash('#foo') === null, 'хэш без уровня игнорируется');
+
+// ---------- Хранилище ----------
+console.log('Хранилище:');
+{
+  const throwing = () => { throw new Error('SecurityError: storage disabled'); };
+  const st = createStorage(throwing);
+  check(!st.persistent, 'запрещённое хранилище распознано, игра не падает');
+  st.set('k', 'v');
+  check(st.get('k') === 'v', 'без хранилища значения живут в памяти');
+  const quota = { getItem: () => null, setItem: () => { throw new Error('QuotaExceededError'); }, removeItem() {} };
+  const st2 = createStorage(() => quota);
+  check(st2.set('k', '1') === false && st2.get('k') === '1', 'переполненное хранилище не бросает исключение');
+  const p = createProgress(st);
+  p.complete(1, 3);
+  check(p.stars(1) === 3, 'прогресс работает и без хранилища (в памяти)');
+
+  // Браузер с запретом хранилища: любое обращение к localStorage бросает исключение.
+  // Модули игры должны загружаться без ошибок (раньше audio.js падал при импорте).
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, get: throwing });
+  let importError = null;
+  try {
+    await import('../src/audio.js');
+    const shared = (await import('../src/core/storage.js')).storage();
+    createProgress(shared).complete(1, 2);
+  } catch (e) { importError = e; }
+  delete globalThis.localStorage;
+  check(!importError, 'модули звука и прогресса загружаются при заблокированном localStorage' + (importError ? ': ' + importError.message : ''));
+  const src = ['src/main.js', 'src/audio.js', 'src/render.js'].map((f) => readFileSync(new URL('../' + f, import.meta.url), 'utf8')).join('');
+  check(!/localStorage/.test(src), 'игра обращается к localStorage только через обёртку core/storage.js');
+}
+
+// ---------- Сохранения ----------
+console.log('Сохранения:');
+{
+  const mem = () => {
+    const m = new Map();
+    return createStorage(() => ({ getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k) }));
+  };
+  const st = mem();
+  st.set('cr_progress', JSON.stringify({ done: [1, 2, 3] }));
+  st.set('cr_muted', '1');
+  const p = createProgress(st);
+  check(p.status === 'migrated' && p.stars(2) === 1 && p.muted, 'старый формат прототипа (v1) мигрирует в v' + SAVE_VERSION);
+  check(st.getJSON(SAVE_KEY).version === SAVE_VERSION, 'после миграции сохранение записано с номером версии');
+  check(p.complete(2, 3) && !p.complete(2, 2) && p.stars(2) === 3, 'хранится лучший результат по звёздам');
+  const reread = createProgress(st);
+  check(reread.stars(2) === 3 && reread.stars(3) === 1 && reread.totalStars() === 5, 'прогресс переживает перезагрузку');
+  st.set(SAVE_KEY, '{"version": 2, "lev');
+  check(createProgress(st).stars(2) >= 1, 'битое сохранение восстанавливается из резервной копии');
+  const st2 = mem();
+  st2.set(SAVE_KEY, JSON.stringify({ version: SAVE_VERSION + 1, levels: { 1: { stars: 3 } } }));
+  const p2 = createProgress(st2);
+  p2.complete(1, 1);
+  check(p2.status === 'newer' && JSON.parse(st2.get(SAVE_KEY)).version === SAVE_VERSION + 1, 'сохранение из новой версии игры не перезаписывается');
+  check(parseSave('мусор').status === 'corrupt', 'мусор вместо сохранения не ломает загрузку');
+}
+
+// ---------- Ход игры ----------
+console.log('Сброс и смена уровня:');
+{
+  const dt = 1 / 60;
+  const runUntil = (s, ev, maxSec) => {
+    for (let t = 0; t < maxSec; t += dt) if (s.tick(dt).includes(ev)) return true;
+    return false;
+  };
+  const s = createSession(LEVELS);
+  s.loadLevel(0, LEVELS[0].solution);
+  s.startRun();
+  check(runUntil(s, 'win', 20) && s.winTimer > 0, 'победа запускает таймер экрана победы');
+  s.toBuild(); // сброс сразу после победы
+  check(s.winTimer === 0, 'сброс очищает таймер победы');
+  s.startRun();
+  check(!runUntil(s, 'showWin', WIN_SCREEN_DELAY + 0.5), 'после сброса старый экран победы не всплывает в новой попытке');
+
+  const s2 = createSession(LEVELS);
+  s2.loadLevel(0, LEVELS[0].solution);
+  s2.startRun();
+  runUntil(s2, 'win', 20);
+  s2.loadLevel(1, []); // смена уровня сразу после победы
+  check(s2.winTimer === 0, 'смена уровня очищает таймер победы');
+  s2.startRun();
+  check(!runUntil(s2, 'showWin', WIN_SCREEN_DELAY + 0.5), 'на новом уровне экран победы прошлого не появляется');
+
+  const s3 = createSession(LEVELS);
+  s3.loadLevel(0, LEVELS[0].solution);
+  s3.startRun();
+  check(runUntil(s3, 'showWin', 25) && s3.result.stars >= 1, 'без сброса экран победы показывается');
+}
 
 if (failed) {
   console.log(`\nПровалено проверок: ${failed}`);

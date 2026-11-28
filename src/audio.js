@@ -1,7 +1,8 @@
 // Синтезированные звуки через WebAudio — никаких внешних файлов.
+// Модуль не трогает хранилище: настройку звука хранит progress.js, а main.js передаёт её сюда.
 let ctx = null;
 let master = null;
-let muted = localStorage.getItem('cr_muted') === '1';
+let muted = false;
 let lastTimes = [];
 
 export function unlockAudio() {
@@ -19,8 +20,7 @@ export function unlockAudio() {
 
 export function isMuted() { return muted; }
 export function setMuted(m) {
-  muted = m;
-  localStorage.setItem('cr_muted', m ? '1' : '0');
+  muted = !!m;
   if (master) master.gain.value = m ? 0 : 0.5;
 }
 

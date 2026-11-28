@@ -1,5 +1,8 @@
 import { LEVELS } from './core/levels.js';
-import { createSim, simFailed, STEP_MS, WORLD_W, WORLD_H } from './core/sim.js';
+import { WORLD_W, WORLD_H } from './core/sim.js';
+import { createSession } from './core/session.js';
+import { storage } from './core/storage.js';
+import { createProgress, isUnlocked as levelUnlocked } from './core/progress.js';
 import { PARTS, PART_ORDER, SNAP_POS, SNAP_ANGLE } from './core/parts.js';
 import { inZones, findOverlaps, checkInventory } from './core/rules.js';
 import { buildHash, parseHash, normAngle } from './core/share.js';
@@ -10,38 +13,26 @@ const $ = (id) => document.getElementById(id);
 const canvas = $('game');
 const renderer = new Renderer(canvas);
 
-const state = {
-  levelIdx: 0,
-  parts: [],
-  mode: 'build', // 'build' | 'run'
-  sim: null,
-  selected: -1,
-  invalid: new Set(),
-  drag: null,
-  pending: null, // перетаскивание из инвентаря
-  acc: 0,
-  finished: false,
-  winTimer: 0,
-};
+// Логика попытки (стройка/пуск, таймер победы) живёт в core/session.js
+const state = createSession(LEVELS);
+state.selected = -1;
+state.drag = null;
+state.pending = null; // перетаскивание из инвентаря
 
 // ---------- Прогресс ----------
-const progress = loadProgress();
-function loadProgress() {
-  try { return JSON.parse(localStorage.getItem('cr_progress')) || { done: [] }; } catch { return { done: [] }; }
-}
-function saveProgress() { localStorage.setItem('cr_progress', JSON.stringify(progress)); }
-function isUnlocked(idx) { return idx === 0 || progress.done.includes(LEVELS[idx - 1].id) || progress.done.includes(LEVELS[idx].id); }
+const progress = createProgress(storage());
+setMuted(progress.muted);
+function isUnlocked(idx) { return levelUnlocked(LEVELS, progress, idx); }
 
-const level = () => LEVELS[state.levelIdx];
+const level = () => state.level;
 const snap = (v, s) => Math.round(v / s) * s;
 
 // ---------- Уровни ----------
 function loadLevel(idx, parts = [], fromLink = false) {
-  state.levelIdx = idx;
-  state.parts = parts.map((p) => ({ ...p }));
   state.selected = -1;
+  state.loadLevel(idx, parts);
   buildInventory();
-  toBuild();
+  afterBuild();
   $('level-name').textContent = `${level().id}. ${level().name}`;
   $('level-task').textContent = level().task;
   closeOverlay();
@@ -51,19 +42,19 @@ function loadLevel(idx, parts = [], fromLink = false) {
 }
 
 function rebuild() {
-  state.sim = createSim(level(), state.parts);
-  const bad = findOverlaps(level(), state.parts, state.sim);
-  state.parts.forEach((p, i) => { if (!inZones(level(), p.x, p.y)) bad.add(i); });
-  state.invalid = bad;
+  state.rebuild();
+  afterBuild();
+}
+
+function afterBuild() {
+  if (state.mode === 'build') document.body.classList.remove('running');
   updateUI();
   history.replaceState(null, '', buildHash(level().id, state.parts));
 }
 
 function toBuild() {
-  state.mode = 'build';
-  state.finished = false;
-  document.body.classList.remove('running');
-  rebuild();
+  state.toBuild();
+  afterBuild();
 }
 
 function startRun() {
@@ -72,11 +63,8 @@ function startRun() {
     sfx.fail();
     return;
   }
-  state.mode = 'run';
   state.selected = -1;
-  state.sim = createSim(level(), state.parts);
-  state.acc = 0;
-  state.finished = false;
+  state.startRun();
   document.body.classList.add('running');
   sfx.start();
   updateUI();
@@ -139,7 +127,7 @@ function closeOverlay() { $('overlay').classList.add('hidden'); }
 
 function showMenu() {
   const items = LEVELS.map((l, i) => {
-    const done = progress.done.includes(l.id);
+    const done = progress.isDone(l.id);
     const open = isUnlocked(i) || i === state.levelIdx;
     return `<button class="lvl ${done ? 'done' : ''} ${open ? '' : 'locked'}" data-i="${i}" ${open ? '' : 'disabled'}>${open ? l.id : '🔒'}${done ? '<small>✓</small>' : ''}</button>`;
   }).join('');
@@ -149,7 +137,7 @@ function showMenu() {
 }
 
 function showWin() {
-  const secs = (state.sim.winStep * STEP_MS / 1000).toFixed(1);
+  const secs = state.result.secs.toFixed(1);
   const last = state.levelIdx === LEVELS.length - 1;
   openOverlay(`<h2>🎉 Получилось!</h2>
     <p>Цепочка сработала за <b>${secs} с</b>.<br>${last ? 'Ты прошёл все уровни прототипа!' : 'Отправь решение другу — пусть повторит!'}</p>
@@ -189,7 +177,7 @@ $('overlay').addEventListener('click', (e) => {
 
 $('btn-menu').addEventListener('click', showMenu);
 $('btn-hint').addEventListener('click', () => toast('Подсказка: ' + level().hint, 5000));
-$('btn-sound').addEventListener('click', () => { unlockAudio(); setMuted(!isMuted()); updateUI(); });
+$('btn-sound').addEventListener('click', () => { unlockAudio(); setMuted(!isMuted()); progress.setMuted(isMuted()); updateUI(); });
 $('btn-run').addEventListener('click', () => { unlockAudio(); state.mode === 'run' ? toBuild() : startRun(); });
 $('btn-share').addEventListener('click', share);
 $('btn-rot-l').addEventListener('click', () => rotateSelected(-SNAP_ANGLE));
@@ -366,8 +354,6 @@ function handleEvents(sim) {
       sfx.win(sim.goal.type);
       renderer.addShake(12);
       renderer.burst(ev.x, ev.y, 90, { speed: 7, up: 5 });
-      if (!progress.done.includes(level().id)) { progress.done.push(level().id); saveProgress(); }
-      state.winTimer = 1.4;
     }
   }
 }
@@ -376,28 +362,14 @@ let last = performance.now();
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
-  if (state.mode === 'run' && !state.finished) {
-    state.acc += dt * 1000;
-    let n = 0;
-    while (state.acc >= STEP_MS && n < 5) {
-      state.sim.step();
-      handleEvents(state.sim);
-      state.acc -= STEP_MS;
-      n++;
-      if (simFailed(state.sim)) {
-        state.finished = true;
-        sfx.fail();
-        toast('Не сработало 🙈 Жми «Сброс», поправь детали и попробуй снова', 4000);
-        $('btn-run').classList.add('pulse');
-        break;
-      }
-      if (state.sim.won && state.sim.steps > state.sim.winStep + 180) { state.finished = true; break; }
+  for (const ev of state.tick(dt, () => handleEvents(state.sim))) {
+    if (ev === 'win') progress.complete(level().id, state.result.stars);
+    if (ev === 'fail') {
+      sfx.fail();
+      toast('Не сработало 🙈 Жми «Сброс», поправь детали и попробуй снова', 4000);
+      $('btn-run').classList.add('pulse');
     }
-    if (n === 5) state.acc = 0;
-  }
-  if (state.winTimer > 0) {
-    state.winTimer -= dt;
-    if (state.winTimer <= 0 && state.mode === 'run') showWin();
+    if (ev === 'showWin') showWin();
   }
   renderer.draw({
     sim: state.sim,
@@ -429,7 +401,7 @@ function boot() {
     }
   } else {
     // продолжаем с первого непройденного уровня
-    const firstOpen = LEVELS.findIndex((l) => !progress.done.includes(l.id));
+    const firstOpen = LEVELS.findIndex((l) => !progress.isDone(l.id));
     idx = firstOpen < 0 ? 0 : firstOpen;
   }
   loadLevel(idx, parts, !!(fromHash && parts.length));

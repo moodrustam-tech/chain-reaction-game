@@ -168,6 +168,16 @@ export function createSim(level, parts) {
   });
 
   sim.step = () => stepSim(sim, springs, fans);
+  sim.destroyed = false;
+  sim.destroy = () => {
+    if (sim.destroyed) return;
+    sim.destroyed = true;
+    Events.off(engine);
+    Composite.clear(engine.world, false);
+    Engine.clear(engine);
+    sim.pendingBounces.length = 0;
+    sim.events.length = 0;
+  };
   return sim;
 }
 
