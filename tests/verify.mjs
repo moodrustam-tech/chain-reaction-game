@@ -8,6 +8,7 @@ import { LEVELS } from '../src/core/levels.js';
 import { runToEnd, createSim } from '../src/core/sim.js';
 import { validateParts } from '../src/core/rules.js';
 import { encodeParts, decodeParts, buildHash, parseHash } from '../src/core/share.js';
+import { starsFor, parFor } from '../src/core/stars.js';
 import { createStorage } from '../src/core/storage.js';
 import { createProgress, parseSave, SAVE_KEY, SAVE_VERSION } from '../src/core/progress.js';
 import { createSession, WIN_SCREEN_DELAY } from '../src/core/session.js';
@@ -31,6 +32,8 @@ for (const level of LEVELS) {
   check(sim.won, `эталонное решение проходит уровень (шаг ${sim.winStep}, ${(sim.winStep / 60).toFixed(1)} с)`);
 
   check(!runToEnd(level, []).won, 'без деталей уровень не проходится');
+  check(starsFor(level, sol.length) === 3, `эталонное решение даёт 3 звезды (деталей ${sol.length}, для 3★ ≤ ${parFor(level).par})`);
+  check(level.task && level.hint && level.name, 'есть название, задание и подсказка');
 
   // детерминизм: два одинаковых прогона по 600 шагов, в т.ч. с другим уровнем между ними
   const a = createSim(level, sol);
@@ -45,6 +48,11 @@ for (const level of LEVELS) {
   check(parsed && parsed.levelId === level.id && encodeParts(parsed.parts) === encodeParts(sol), 'ссылка восстанавливает конструкцию');
   check(runToEnd(level, parsed.parts).won, 'решение из ссылки проходит уровень');
 }
+
+console.log('Набор уровней:');
+check(LEVELS.length === 15, `уровней: ${LEVELS.length}`);
+check(LEVELS.every((l, i) => l.id === i + 1), 'номера уровней идут подряд с 1 (на них ссылаются сохранения и ссылки)');
+check(starsFor({ solution: [1, 2] }, 2) === 3 && starsFor({ solution: [1, 2] }, 3) === 2 && starsFor({ solution: [1, 2] }, 5) === 1, 'звёзды: 3 за минимум деталей, 2 за +1, иначе 1');
 
 console.log('Кодирование:');
 check(decodeParts('мусор_x1.2.3_p10.20').length === 0, 'битая строка не ломает разбор');
