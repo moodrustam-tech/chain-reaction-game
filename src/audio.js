@@ -3,6 +3,8 @@
 let ctx = null;
 let master = null;
 let muted = false;
+const MASTER = 0.45;
+let noiseBuf = null; // один буфер шума на всю игру, а не новый на каждый звук
 let lastTimes = [];
 
 export function unlockAudio() {
@@ -12,16 +14,30 @@ export function unlockAudio() {
   }
   const AC = window.AudioContext || window.webkitAudioContext;
   if (!AC) return;
-  ctx = new AC();
+  try { ctx = new AC(); } catch { ctx = null; return; }
+  // Мастер-шина с запасом по громкости и компрессором-ограничителем:
+  // много одновременных ударов домино не должны клиппировать
+  const limiter = ctx.createDynamicsCompressor();
+  limiter.threshold.value = -10;
+  limiter.knee.value = 6;
+  limiter.ratio.value = 12;
+  limiter.attack.value = 0.003;
+  limiter.release.value = 0.25;
+  limiter.connect(ctx.destination);
   master = ctx.createGain();
-  master.gain.value = muted ? 0 : 0.5;
-  master.connect(ctx.destination);
+  master.gain.value = muted ? 0 : MASTER;
+  master.connect(limiter);
+}
+
+// Свернули вкладку — освобождаем аудиоустройство; unlockAudio() вернёт его при следующем касании
+export function suspendAudio() {
+  if (ctx && ctx.state === 'running') ctx.suspend().catch(() => {});
 }
 
 export function isMuted() { return muted; }
 export function setMuted(m) {
   muted = !!m;
-  if (master) master.gain.value = m ? 0 : 0.5;
+  if (master) master.gain.value = m ? 0 : MASTER;
 }
 
 // Ограничиваем количество одновременных звуков
@@ -50,20 +66,27 @@ function tone({ type = 'sine', f0, f1 = f0, dur = 0.15, vol = 0.3, delay = 0 }) 
 }
 
 function noise({ dur = 0.2, vol = 0.2, freq = 800 }) {
-  const len = Math.floor(ctx.sampleRate * dur);
-  const buf = ctx.createBuffer(1, len, ctx.sampleRate);
-  const d = buf.getChannelData(0);
-  for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
+  if (!noiseBuf) {
+    const len = Math.floor(ctx.sampleRate * 0.5);
+    noiseBuf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const d = noiseBuf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+  }
   const src = ctx.createBufferSource();
-  src.buffer = buf;
+  src.buffer = noiseBuf;
   const f = ctx.createBiquadFilter();
   f.type = 'bandpass';
   f.frequency.value = freq;
   const g = ctx.createGain();
-  g.gain.value = vol;
+  const t = ctx.currentTime;
+  g.gain.setValueAtTime(vol, t);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
   src.connect(f).connect(g).connect(master);
-  src.start();
+  src.start(t, Math.random() * 0.2, dur + 0.02);
 }
+
+// Небольшой разброс высоты, чтобы повторяющиеся звуки не звучали «пулемётом»
+const vary = (f, k = 0.06) => f * (1 - k + Math.random() * 2 * k);
 
 export const sfx = {
   impact(speed, kinds) {
@@ -83,11 +106,31 @@ export const sfx = {
   },
   place() {
     if (!allow()) return;
-    tone({ type: 'triangle', f0: 520, f1: 380, dur: 0.07, vol: 0.18 });
+    tone({ type: 'triangle', f0: vary(520), f1: 380, dur: 0.07, vol: 0.18 });
+  },
+  pick() {
+    if (!allow()) return;
+    tone({ type: 'triangle', f0: vary(420), f1: 560, dur: 0.06, vol: 0.12 });
+  },
+  remove() {
+    if (!allow()) return;
+    tone({ type: 'sine', f0: 500, f1: 180, dur: 0.12, vol: 0.16 });
+  },
+  undo() {
+    if (!allow()) return;
+    tone({ type: 'triangle', f0: 600, f1: 420, dur: 0.09, vol: 0.14 });
+  },
+  tap() {
+    if (!allow()) return;
+    tone({ type: 'sine', f0: vary(880, 0.03), f1: 660, dur: 0.04, vol: 0.08 });
+  },
+  star(i) {
+    if (!ctx || muted) return;
+    tone({ type: 'triangle', f0: [784, 988, 1175][i] || 1175, dur: 0.25, vol: 0.2 });
   },
   rotate() {
     if (!allow()) return;
-    tone({ type: 'triangle', f0: 640, f1: 700, dur: 0.05, vol: 0.12 });
+    tone({ type: 'triangle', f0: vary(640), f1: 700, dur: 0.05, vol: 0.12 });
   },
   start() {
     if (!allow()) return;

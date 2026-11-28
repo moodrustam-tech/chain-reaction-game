@@ -2,6 +2,10 @@
 import { WORLD_W, WORLD_H, FLOOR_Y } from './core/sim.js';
 import { PARTS, FAN_RANGE, FAN_WIDTH } from './core/parts.js';
 
+const MAX_PARTICLES = 260; // потолок частиц: на слабом телефоне конфетти не должно ронять FPS
+const REDUCED_MOTION = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+const easeOutBack = (t) => { const c = 1.70158; return 1 + (c + 1) * (t - 1) ** 3 + c * (t - 1) ** 2; };
+
 const C = {
   skyTop: '#bde4ff',
   skyBottom: '#fff3d6',
@@ -23,13 +27,22 @@ export class Renderer {
     this.ox = 0;
     this.oy = 0;
     this.dpr = 1;
-    this.shake = 0;
+    this.trauma = 0; // 0..1, тряска = trauma² (см. скилл game-feel)
+    this.shakeT = 0;
+    this.shakeStrength = REDUCED_MOTION ? 0 : 1;
     this.particles = [];
+    this.pops = new Map(); // индекс детали → время начала «пружинки» при установке
+    this.ghost = null; // контур-подсказка обучения {type, x, y, a}
+    this.bg = null; // закэшированный фон
     this.time = 0;
   }
 
+  // Короткая «пружинка» детали при установке или повороте
+  pop(index) { this.pops.set(index, this.time); }
+
   resize(cssW, cssH) {
-    this.dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    // Больше 2 на телефоне визуально не заметно, а заливка пикселей дорожает квадратично
+    this.dpr = Math.min(window.devicePixelRatio || 1, 2);
     this.canvas.width = Math.round(cssW * this.dpr);
     this.canvas.height = Math.round(cssH * this.dpr);
     this.canvas.style.width = cssW + 'px';
@@ -39,6 +52,23 @@ export class Renderer {
     this.scale = Math.min(cssW / WORLD_W, cssH / WORLD_H);
     this.ox = (cssW - WORLD_W * this.scale) / 2;
     this.oy = (cssH - WORLD_H * this.scale) / 2;
+    this.bg = null; // фон перерисуется под новый размер
+  }
+
+  // Градиент неба рисуется один раз на размер экрана, а не в каждом кадре
+  background() {
+    if (this.bg) return this.bg;
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, this.canvas.width);
+    c.height = Math.max(1, this.canvas.height);
+    const g2 = c.getContext('2d');
+    const g = g2.createLinearGradient(0, 0, 0, c.height);
+    g.addColorStop(0, C.skyTop);
+    g.addColorStop(1, C.skyBottom);
+    g2.fillStyle = g;
+    g2.fillRect(0, 0, c.width, c.height);
+    this.bg = c;
+    return c;
   }
 
   toWorld(clientX, clientY) {
@@ -46,9 +76,12 @@ export class Renderer {
     return { x: (clientX - r.left - this.ox) / this.scale, y: (clientY - r.top - this.oy) / this.scale };
   }
 
-  addShake(a) { this.shake = Math.min(18, this.shake + a); }
+  // Удары добавляют «травму», а не сбрасывают её; значение 0..1
+  addShake(amount) { this.trauma = Math.min(1, this.trauma + amount); }
 
   burst(x, y, n, opts = {}) {
+    n = Math.min(n, MAX_PARTICLES - this.particles.length);
+    if (n <= 0) return;
     const colors = opts.colors || ['#ff5fa2', '#f2c94c', '#56ccf2', '#27ae60', '#9b51e0', '#f2994a'];
     for (let i = 0; i < n; i++) {
       const ang = Math.random() * Math.PI * 2;
@@ -72,20 +105,18 @@ export class Renderer {
   draw(view, dt) {
     const { ctx } = this;
     this.time += dt;
-    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    // фон
-    const g = ctx.createLinearGradient(0, 0, 0, this.cssH);
-    g.addColorStop(0, C.skyTop);
-    g.addColorStop(1, C.skyBottom);
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, this.cssW, this.cssH);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(this.background(), 0, 0);
 
+    // Тряска: сумма синусов под затухающей «травмой» — плавно, без дребезга от random()
     let sx = 0, sy = 0;
-    if (this.shake > 0.1) {
-      sx = (Math.random() - 0.5) * this.shake;
-      sy = (Math.random() - 0.5) * this.shake;
-      this.shake *= Math.pow(0.86, dt * 60);
-    } else this.shake = 0;
+    if (this.trauma > 0) {
+      this.trauma = Math.max(0, this.trauma - 1.6 * dt);
+      this.shakeT += dt * 30;
+      const k = this.trauma * this.trauma * this.shakeStrength * 14;
+      sx = k * Math.sin(this.shakeT * 1.7);
+      sy = k * Math.sin(this.shakeT * 2.3);
+    }
 
     const s = this.scale * this.dpr;
     ctx.setTransform(s, 0, 0, s, (this.ox + sx) * this.dpr, (this.oy + sy) * this.dpr);
@@ -101,6 +132,7 @@ export class Renderer {
 
     const { sim } = view;
     if (view.mode === 'build') this.drawZones(view.zones);
+    if (view.mode === 'build' && this.ghost) this.drawGhost(this.ghost);
     this.drawGoalBack(sim);
 
     for (const b of sim.bodies) this.drawBody(b, view);
@@ -127,6 +159,23 @@ export class Renderer {
       ctx.arc(xx - r, y + 8, r * 0.7, 0, Math.PI * 2);
       ctx.fill();
     }
+  }
+
+  // Пунктирный контур: куда поставить деталь (обучение)
+  drawGhost(g) {
+    const { ctx } = this;
+    const p = PARTS[g.type];
+    ctx.save();
+    ctx.translate(g.x, g.y);
+    ctx.rotate((g.a || 0) * Math.PI / 180);
+    ctx.globalAlpha = 0.55 + 0.25 * Math.sin(this.time * 4);
+    ctx.setLineDash([8, 6]);
+    ctx.lineDashOffset = -this.time * 20;
+    ctx.strokeStyle = '#ff5fa2';
+    ctx.lineWidth = 3;
+    roundRect(ctx, -p.w / 2, -p.h / 2, p.w, p.h, 5);
+    ctx.stroke();
+    ctx.restore();
   }
 
   drawZones(zones) {
@@ -218,6 +267,11 @@ export class Renderer {
     ctx.save();
     ctx.translate(b.position.x, b.position.y);
     ctx.rotate(b.angle);
+    if (m.source === 'player' && this.pops.has(m.index)) {
+      const t = (this.time - this.pops.get(m.index)) / 0.22;
+      if (t >= 1) this.pops.delete(m.index); // всегда возвращаемся ровно к масштабу 1
+      else { const k = 0.75 + 0.25 * easeOutBack(Math.max(0, t)); ctx.scale(k, 2 - k); }
+    }
     const kind = m.kind;
     if (kind === 'ball') {
       const r = b.circleRadius;
@@ -503,8 +557,12 @@ export class Renderer {
   drawParticles(dt) {
     const { ctx } = this;
     const k = dt * 60;
-    this.particles = this.particles.filter((p) => p.life > 0);
-    for (const p of this.particles) {
+    // Удаляем погасшие частицы на месте, без нового массива в каждом кадре
+    const ps = this.particles;
+    let w = 0;
+    for (let i = 0; i < ps.length; i++) if (ps[i].life > 0) ps[w++] = ps[i];
+    ps.length = w;
+    for (const p of ps) {
       p.vy += p.g * k;
       p.x += p.vx * k;
       p.y += p.vy * k;

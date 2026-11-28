@@ -7,7 +7,8 @@
     "dev": "vite --host",
     "build": "vite build",
     "preview": "vite preview --host",
-    "test": "node tests/verify.mjs"
+    "test": "node tests/verify.mjs",
+    "test:browser": "vite build && node tests/browser.cjs"
   },
   "dependencies": {
     "matter-js": "^0.20.0"

@@ -9,6 +9,7 @@ import { runToEnd, createSim } from '../src/core/sim.js';
 import { validateParts } from '../src/core/rules.js';
 import { encodeParts, decodeParts, buildHash, parseHash } from '../src/core/share.js';
 import { starsFor, parFor } from '../src/core/stars.js';
+import { tutorialStep, tutorialGhost, NEAR } from '../src/core/tutorial.js';
 import { createStorage } from '../src/core/storage.js';
 import { createProgress, parseSave, SAVE_KEY, SAVE_VERSION } from '../src/core/progress.js';
 import { createSession, WIN_SCREEN_DELAY } from '../src/core/session.js';
@@ -53,6 +54,27 @@ console.log('Набор уровней:');
 check(LEVELS.length === 15, `уровней: ${LEVELS.length}`);
 check(LEVELS.every((l, i) => l.id === i + 1), 'номера уровней идут подряд с 1 (на них ссылаются сохранения и ссылки)');
 check(starsFor({ solution: [1, 2] }, 2) === 3 && starsFor({ solution: [1, 2] }, 3) === 2 && starsFor({ solution: [1, 2] }, 5) === 1, 'звёзды: 3 за минимум деталей, 2 за +1, иначе 1');
+
+console.log('Обучение (уровень 1):');
+{
+  const L = LEVELS[0];
+  const g = tutorialGhost(L);
+  check(tutorialStep(L, []).target === 'inventory', 'шаг 1: перетащить доску с панели');
+  check(tutorialStep(L, [{ type: 'plank', x: 600, y: 300, a: 0 }]).target === 'canvas', 'шаг 2: подвинуть к контуру');
+  const st3 = tutorialStep(L, [{ type: 'plank', x: g.x, y: g.y, a: 0 }]);
+  check(st3.target === 'rotate-r', 'шаг 3: повернуть кнопкой ⟳');
+  check(tutorialStep(L, [{ type: 'plank', x: g.x, y: g.y, a: g.a }]).target === 'run', 'шаг 4: нажать «Пуск»');
+  check(tutorialStep(L, [], 'run') === null, 'во время пуска подсказок нет');
+  // Всё, что обучение считает готовым («Жми Пуск»), действительно проходит уровень
+  let ok = 0, total = 0;
+  for (let dx = -NEAR; dx <= NEAR; dx += 5) for (let dy = -NEAR; dy <= NEAR; dy += 5) {
+    const parts = [{ type: 'plank', x: g.x + dx, y: g.y + dy, a: g.a }];
+    if (tutorialStep(L, parts).target !== 'run') continue;
+    total++;
+    if (runToEnd(L, parts).won) ok++;
+  }
+  check(total > 0 && ok === total, `следуя подсказкам, уровень проходится всегда (${ok}/${total} позиций)`);
+}
 
 console.log('Кодирование:');
 check(decodeParts('мусор_x1.2.3_p10.20').length === 0, 'битая строка не ломает разбор');

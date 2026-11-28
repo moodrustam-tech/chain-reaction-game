@@ -13,8 +13,8 @@ export const LEVELS = [
     zones: FULL,
     walls: [{ x: 140, y: 200, w: 220, h: 16, a: 10 }],
     objects: [{ type: 'ball', x: 60, y: 150, target: true }],
-    goal: { type: 'basket', x: 640, y: 780, w: 110, h: 80 },
-    solution: [{ type: 'plank', x: 345, y: 460, a: 15 }],
+    goal: { type: 'basket', x: 650, y: 780, w: 170, h: 80 },
+    solution: [{ type: 'plank', x: 270, y: 420, a: 30 }],
   },
   {
     id: 2,

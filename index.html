@@ -17,14 +17,16 @@
           <div id="level-task"></div>
         </div>
         <button id="btn-hint" class="icon" aria-label="Подсказка">?</button>
-        <button id="btn-sound" class="icon" aria-label="Звук">🔊</button>
+        <button id="btn-sound" class="icon" aria-label="Выключить звук" aria-pressed="true">🔊</button>
       </header>
       <main id="stage">
         <canvas id="game"></canvas>
-        <div id="toast" class="hidden"></div>
+        <div id="coach" class="hidden" role="status"></div>
+        <div id="toast" class="hidden" role="status" aria-live="polite"></div>
       </main>
       <aside id="panel">
         <div id="inventory"></div>
+        <button id="btn-undo" class="tool" aria-label="Отменить последнее действие" title="Отменить (Ctrl+Z)" disabled>↶</button>
         <div id="edit-tools" class="disabled">
           <button id="btn-rot-l" class="tool" aria-label="Повернуть влево">⟲</button>
           <button id="btn-rot-r" class="tool" aria-label="Повернуть вправо">⟳</button>
