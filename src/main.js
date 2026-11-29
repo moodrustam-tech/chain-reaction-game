@@ -653,9 +653,17 @@ function endDrag(cancelled = false) {
   const d = state.drag;
   state.drag = null;
   if (!d) return;
+  if (cancelled) {
+    // Жест прерван (пауза, сворачивание, пуск, системный cancel) — возвращаем всё как было до него
+    if (d.before) state.parts = d.before.map((q) => ({ ...q }));
+    if (state.selected >= state.parts.length) state.selected = -1;
+    renderer.pops.clear();
+    rebuild();
+    return;
+  }
   const p = state.parts[d.index];
   if (!p) { rebuild(); return; }
-  if (d.mode === 'move' && d.overPanel && !cancelled) {
+  if (d.mode === 'move' && d.overPanel) {
     // Бросили деталь обратно на панель — убираем её
     state.parts.splice(d.index, 1);
     state.selected = -1;
@@ -664,7 +672,7 @@ function endDrag(cancelled = false) {
   } else if (d.mode === 'move' && !inZones(level(), p.x, p.y)) {
     if (d.lastValid) { p.x = d.lastValid.x; p.y = d.lastValid.y; }
     else { state.parts.splice(d.index, 1); state.selected = -1; }
-    if (!cancelled) toast('Детали ставятся только в светлой зоне', 2000);
+    toast('Детали ставятся только в светлой зоне', 2000);
   }
   // В историю попадает только реальное изменение
   if (JSON.stringify(d.before) !== JSON.stringify(state.snapshot())) {

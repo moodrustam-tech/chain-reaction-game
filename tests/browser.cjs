@@ -268,6 +268,21 @@ async function winLevel(page, idx) {
       check(await page.isVisible('.card.pause'), 'свёрнутая вкладка ставит игру на паузу');
       await page.evaluate(() => { delete document.hidden; document.dispatchEvent(new Event('visibilitychange')); window.__game.modals.closeAll(); });
 
+      // Прерванное перетаскивание возвращает деталь на место и не попадает в «Отменить»
+      const undoBefore = await page.evaluate(() => window.__game.state.undoStack.length);
+      await touch('touchStart', [{ ...pts.a2, id: 3 }]);
+      await touch('touchMove', [{ x: pts.a2.x + 60, y: pts.a2.y + 60, id: 3 }]);
+      const mid = await page.evaluate(() => window.__game.state.parts.map((p) => [p.x, p.y]));
+      await page.evaluate(() => {
+        Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      await touch('touchEnd', []);
+      const back = await page.evaluate(() => ({ parts: window.__game.state.parts.map((p) => [p.x, p.y]), undo: window.__game.state.undoStack.length, drag: window.__game.state.drag }));
+      check(mid[0][0] !== 400 && back.parts.length === 1 && back.parts[0][0] === 400 && back.parts[0][1] === 400 && back.undo === undoBefore && !back.drag,
+        `пауза во время перетаскивания возвращает деталь на место (${JSON.stringify({ mid, back })})`);
+      await page.evaluate(() => { delete document.hidden; document.dispatchEvent(new Event('visibilitychange')); window.__game.modals.closeAll(); });
+
       await page.tap('#btn-pause');
       await page.tap('.pause [data-act="resume"]');
       await page.evaluate(() => window.__game.share());
