@@ -326,7 +326,7 @@ function hideSheet() { const sh = $('sheet'); sh.hidden = true; sh.innerHTML = '
 
 function showFail() {
   state.fails++;
-  const soft = state.fails >= 2;
+  const soft = state.fails >= 1; // подсказку и «Показать место» даём уже после первой неудачи
   const canGhost = state.ghostCount < level().solution.length;
   showSheet(`<h3 id="sheet-title">Почти! Цепочка остановилась</h3>
     <p>${soft ? esc(level().hint) : 'Поправь детали и запусти ещё раз.'}</p>
