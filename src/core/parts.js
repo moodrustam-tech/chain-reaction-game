@@ -20,7 +20,12 @@ export const SNAP_POS = 5; // шаг сетки при перетаскиван�
 export const SNAP_ANGLE = 15; // шаг поворота, градусы
 
 // Габаритный радиус детали — для попадания пальцем и ограничения рамками мира
+export function isPartType(type) {
+  return typeof type === 'string' && Object.hasOwn(PARTS, type);
+}
+
 export function partRadius(type) {
+  if (!isPartType(type)) return 0;
   const p = PARTS[type];
   if (p.r) return p.r;
   return Math.hypot(p.w, p.h) / 2;

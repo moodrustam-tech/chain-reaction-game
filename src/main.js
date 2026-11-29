@@ -1,55 +1,168 @@
-import { LEVELS } from './core/levels.js';
-import { WORLD_W, WORLD_H } from './core/sim.js';
-import { createSession } from './core/session.js';
+import { LEVELS, CHAPTERS } from './core/levels.js';
+import { DEMO } from './core/demo.js';
+import { WORLD_W, WORLD_H, STEP_MS, createSim, simFailed } from './core/sim.js';
+import { createSession, destroySim } from './core/session.js';
 import { storage } from './core/storage.js';
 import { createProgress, isUnlocked as levelUnlocked } from './core/progress.js';
 import { parFor } from './core/stars.js';
 import { tutorialStep, tutorialGhost } from './core/tutorial.js';
 import { PARTS, PART_ORDER, SNAP_POS, SNAP_ANGLE } from './core/parts.js';
-import { inZones, findOverlaps, checkInventory } from './core/rules.js';
-import { buildHash, parseHash, normAngle } from './core/share.js';
-import { Renderer, drawPartIcon } from './render.js';
-import { sfx, unlockAudio, isMuted, setMuted, suspendAudio } from './audio.js';
+import { inZones, findOverlaps } from './core/rules.js';
+import { buildHash, resolveLink, normAngle } from './core/share.js';
+import { Renderer, drawPartIcon, canRotate, handleAxis } from './render.js';
+import { sfx, music, unlockAudio, setVolumes, suspendAudio, resumeAudio } from './audio.js';
+import { createModals } from './ui/modals.js';
 
 const $ = (id) => document.getElementById(id);
+const icon = (name, cls = '') => `<svg class="i ${cls}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
+const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const snap = (v, s) => Math.round(v / s) * s;
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
 const canvas = $('game');
 const renderer = new Renderer(canvas);
+const titleCanvas = $('title-bg');
+const titleRenderer = new Renderer(titleCanvas, { theme: 'workshop' });
+const modals = createModals($('modals'));
 
 // Логика попытки (стройка/пуск, таймер победы, отмена) живёт в core/session.js
 const state = createSession(LEVELS);
 state.selected = -1;
-state.drag = null;
-state.pending = null; // перетаскивание из инвентаря
+state.drag = null; // { mode: 'move'|'rotate', index, pointerId, ... }
+state.pending = null; // перетаскивание из панели
+state.paused = false;
+state.fails = 0; // неудачные пуски на текущем уровне
+state.ghostCount = 0; // сколько деталей эталона показано контуром (подсказка)
 
-// ---------- Прогресс ----------
 const progress = createProgress(storage());
-setMuted(progress.muted);
 const isUnlocked = (idx) => levelUnlocked(LEVELS, progress, idx);
-
 const level = () => state.level;
-const snap = (v, s) => Math.round(v / s) * s;
-const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-const starsHtml = (n, total = 3) => '★'.repeat(n) + '<span class="off">' + '★'.repeat(total - n) + '</span>';
+const chapterOf = (lvl) => CHAPTERS.find((c) => c.id === lvl.chapter) || CHAPTERS[0];
+const levelNum = (idx) => idx + 1;
+let screen = 'title';
 
-function vibrate(ms) {
-  try { if (navigator.vibrate) navigator.vibrate(ms); } catch { /* не везде разрешено */ }
+// ---------- Настройки ----------
+const systemReduced = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null;
+const reducedMotion = () => progress.settings.reducedMotion ?? !!(systemReduced && systemReduced.matches);
+
+function applySettings() {
+  const s = progress.settings;
+  setVolumes({ sfx: s.sfx, music: s.music });
+  const rm = reducedMotion();
+  renderer.setReducedMotion(rm);
+  titleRenderer.setReducedMotion(rm);
+  document.documentElement.classList.toggle('reduce-motion', rm);
+  document.documentElement.classList.toggle('allow-motion', !rm);
+}
+if (systemReduced && systemReduced.addEventListener) systemReduced.addEventListener('change', applySettings);
+applySettings();
+
+function vibrate(pattern) {
+  if (!progress.settings.vibration) return;
+  try { if (navigator.vibrate) navigator.vibrate(pattern); } catch { /* не везде разрешено */ }
 }
 
+// ---------- Экраны ----------
+const SCREENS = { title: $('scr-title'), levels: $('scr-levels'), game: $('scr-game') };
+
+function showScreen(name) {
+  modals.closeAll();
+  hideSheet();
+  for (const [k, el] of Object.entries(SCREENS)) el.hidden = k !== name;
+  screen = name;
+  const theme = name === 'game' ? chapterOf(level()).theme : 'workshop';
+  document.body.dataset.theme = theme;
+  music.play(name === 'game' ? theme : 'menu');
+  music.setQuiet(name === 'game' && state.mode === 'build');
+  if (name !== 'game') clearHash();
+  if (name === 'title') { updateTitle(); resizeTitle(); }
+  if (name === 'levels') renderLevels();
+  if (name === 'game') { resize(); afterBuild(); }
+  last = performance.now();
+}
+
+function updateTitle() {
+  const anyDone = LEVELS.some((l) => progress.isDone(l.id));
+  const idx = continueIdx();
+  $('play-label').textContent = anyDone ? `Продолжить · ${levelNum(idx)}` : 'Играть';
+  const total = progress.totalStars();
+  $('title-stars').innerHTML = total ? `<span class="pill">${icon('star')} ${total} из ${LEVELS.length * 3}</span>` : '';
+}
+
+function continueIdx() {
+  const firstOpen = LEVELS.findIndex((l, i) => !progress.isDone(l.id) && isUnlocked(i));
+  return firstOpen < 0 ? LEVELS.length - 1 : firstOpen;
+}
+
+function starsHtml(n, cls = '') {
+  return `<span class="stars ${cls}">${[0, 1, 2].map((i) => icon('star', i < n ? 'on' : 'off')).join('')}</span>`;
+}
+
+function renderLevels() {
+  $('levels-stars').innerHTML = `${icon('star')} ${progress.totalStars()} / ${LEVELS.length * 3}`;
+  const cur = state.levelIdx;
+  $('chapters').innerHTML = CHAPTERS.map((ch) => {
+    const items = LEVELS.map((l, i) => ({ l, i })).filter(({ l }) => l.chapter === ch.id);
+    const stars = items.reduce((s, { l }) => s + progress.stars(l.id), 0);
+    const done = items.filter(({ l }) => progress.isDone(l.id)).length;
+    const pct = Math.round((stars / (items.length * 3)) * 100);
+    const cards = items.map(({ l, i }) => {
+      const st = progress.stars(l.id);
+      if (!isUnlocked(i)) {
+        return `<button class="btn lvl locked" disabled aria-label="Уровень ${levelNum(i)} закрыт: пройди предыдущий">${icon('lock')}<span class="lvl-num" aria-hidden="true">${levelNum(i)}</span></button>`;
+      }
+      const label = `Уровень ${levelNum(i)}, ${esc(l.name)}${st ? `, звёзд: ${st} из 3` : ', не пройден'}`;
+      return `<button class="btn lvl ${st ? 'done' : ''} ${i === cur && !st ? 'current' : ''}" data-i="${i}" aria-label="${label}" title="${esc(l.name)}">
+        <span class="lvl-num">${levelNum(i)}</span>${starsHtml(st)}</button>`;
+    }).join('');
+    return `<section class="chapter" data-theme="${ch.theme}" aria-label="Глава ${ch.id}: ${ch.name}">
+      <div class="chapter-head">
+        <div class="chapter-badge" aria-hidden="true">${ch.id}</div>
+        <div><div class="chapter-name">${ch.name}</div><div class="chapter-about">${ch.about}</div></div>
+        <div class="chapter-meta"><div>${icon('star')} ${stars}/${items.length * 3}</div><div class="chapter-about">${done} из ${items.length}</div></div>
+      </div>
+      <div class="progress" role="progressbar" aria-label="Звёзды главы" aria-valuemin="0" aria-valuemax="${items.length * 3}" aria-valuenow="${stars}"><i style="width:${pct}%"></i></div>
+      <div class="level-grid">${cards}</div>
+    </section>`;
+  }).join('');
+  const focus = $('chapters').querySelector('.lvl.current') || $('chapters').querySelector('.lvl:not(.locked)');
+  if (focus && document.activeElement && document.activeElement.tagName !== 'BODY') focus.focus({ preventScroll: true });
+}
+
+$('chapters').addEventListener('click', (e) => {
+  const b = e.target.closest('.lvl[data-i]');
+  if (!b) return;
+  sfx.tap();
+  openLevel(Number(b.dataset.i));
+});
+
 // ---------- Уровни ----------
+function openLevel(idx, parts = [], fromLink = false) {
+  loadLevel(idx, parts, fromLink);
+  showScreen('game');
+}
+
 function loadLevel(idx, parts = [], fromLink = false) {
-  state.selected = -1;
-  state.drag = null;
-  state.pending = null;
+  idx = clamp(idx | 0, 0, LEVELS.length - 1);
+  cancelInput();
+  state.paused = false;
+  state.fails = 0;
+  state.ghostCount = 0;
   state.loadLevel(idx, parts);
-  renderer.pops.clear();
-  renderer.particles.length = 0;
+  renderer.clearEffects();
+  renderer.setTheme(chapterOf(level()).theme);
+  if (screen === 'game') document.body.dataset.theme = chapterOf(level()).theme;
+  hideSheet();
   buildInventory();
   afterBuild();
-  $('level-name').textContent = `${level().id}. ${level().name}`;
+  const ch = chapterOf(level());
+  $('level-meta').textContent = `Глава ${ch.id} · ${ch.name} · ${levelNum(idx)} из ${LEVELS.length}`;
+  $('level-name').textContent = level().name;
+  $('task').textContent = level().task;
   $('level-task').textContent = level().task;
-  closeOverlay();
-  if (fromLink && parts.length) toast('Конструкция из ссылки загружена — жми «Пуск»!', 4000);
-  else if (!tutorialActive()) toast(level().task, 2500);
+  $('task').classList.remove('dim');
+  if (fromLink && parts.length) toast('Конструкция из ссылки загружена — жми «Пуск»', 4000);
+  if (screen === 'game') music.play(ch.theme);
 }
 
 function rebuild() {
@@ -57,30 +170,45 @@ function rebuild() {
   afterBuild();
 }
 
+let lastHash = '';
+// Ссылка в адресной строке есть только на экране игры: на титуле перезагрузка ведёт на титул
+function clearHash() {
+  lastHash = '';
+  if (!location.hash) return;
+  try { history.replaceState(null, '', location.pathname + location.search); } catch { /* sandbox */ }
+}
 function afterBuild() {
   if (state.mode === 'build') document.body.classList.remove('running');
   updateUI();
+  if (screen !== 'game') return;
   lastHash = buildHash(level().id, state.parts);
-  history.replaceState(null, '', lastHash);
+  try { history.replaceState(null, '', lastHash); } catch { /* sandbox-iframe площадки может запрещать */ }
 }
 
 function toBuild() {
-  closeOverlay();
+  hideSheet();
   state.toBuild();
+  music.setQuiet(true);
   afterBuild();
 }
 
 function startRun() {
+  if (state.mode !== 'build' || state.paused) return;
+  cancelInput();
   if (state.invalid.size) {
-    toast('Красные детали пересекаются с чем-то или стоят вне светлой зоны');
-    sfx.fail();
+    toast('Детали со значком ✕ пересекаются с чем-то или стоят вне светлой зоны');
+    sfx.denied();
     vibrate([20, 40, 20]);
     return;
   }
   state.selected = -1;
+  hideSheet();
   state.startRun();
   document.body.classList.add('running');
+  $('task').classList.add('dim');
+  music.setQuiet(false);
   sfx.start();
+  vibrate(12);
   updateUI();
 }
 
@@ -90,11 +218,14 @@ function tutorialActive() { return state.levelIdx === 0 && !progress.tutorialDon
 function updateTutorial() {
   const coach = $('coach');
   document.querySelectorAll('.coach-target').forEach((el) => el.classList.remove('coach-target'));
-  const st = tutorialActive() ? tutorialStep(level(), state.parts, state.mode) : null;
-  renderer.ghost = st ? tutorialGhost(level()) : null;
-  if (!st) { coach.classList.add('hidden'); return; }
+  const st = tutorialActive() && screen === 'game' ? tutorialStep(level(), state.parts, state.mode) : null;
+  const ghosts = level().solution.slice(0, state.ghostCount);
+  if (st && !ghosts.length) ghosts.push(tutorialGhost(level()));
+  renderer.ghosts = ghosts;
+  if (!st) { coach.hidden = true; return; }
   coach.textContent = st.text;
-  coach.classList.remove('hidden');
+  coach.hidden = false;
+  $('task').classList.add('dim');
   const target = {
     inventory: document.querySelector('.inv'),
     'rotate-r': $('btn-rot-r'),
@@ -105,12 +236,13 @@ function updateTutorial() {
   // Чтобы повернуть, деталь должна быть выбрана — выбираем её сами
   if (st.target.startsWith('rotate') && state.selected < 0) {
     state.selected = state.parts.findIndex((p) => p.type === tutorialGhost(level()).type);
-    $('edit-tools').classList.toggle('disabled', state.selected < 0);
+    updateTools();
   }
 }
 
-// ---------- Интерфейс ----------
+// ---------- Панель ----------
 function countUsed(type) { return state.parts.filter((p) => p.type === type).length; }
+const leftOf = (type) => (level().inventory[type] || 0) - countUsed(type);
 
 function buildInventory() {
   const inv = $('inventory');
@@ -119,38 +251,51 @@ function buildInventory() {
     const total = level().inventory[type];
     if (!total) continue;
     const b = document.createElement('button');
-    b.className = 'inv';
+    b.className = 'btn inv';
     b.dataset.type = type;
-    b.title = PARTS[type].name;
-    b.setAttribute('aria-label', PARTS[type].name);
+    b.title = `${PARTS[type].name}: перетащи на поле или нажми`;
     const c = document.createElement('canvas');
-    drawPartIcon(c, type);
+    drawPartIcon(c, type, 44);
     b.appendChild(c);
+    const name = document.createElement('span');
+    name.className = 'inv-name';
+    name.textContent = PARTS[type].name;
+    b.appendChild(name);
     const cnt = document.createElement('span');
     cnt.className = 'count';
+    cnt.setAttribute('aria-hidden', 'true');
     b.appendChild(cnt);
     b.addEventListener('pointerdown', (e) => onInventoryDown(e, type));
+    b.addEventListener('click', (e) => { if (e.detail === 0) placeByTap(type); }); // клавиатура: Enter/Space
     inv.appendChild(b);
   }
+}
+
+function updateTools() {
+  const build = state.mode === 'build' && !state.paused;
+  const p = state.parts[state.selected];
+  const has = build && !!p;
+  $('btn-rot-l').disabled = !(has && canRotate(p.type));
+  $('btn-rot-r').disabled = !(has && canRotate(p.type));
+  $('btn-del').disabled = !has;
+  $('btn-undo').disabled = !(build && state.canUndo());
 }
 
 function updateUI() {
   for (const b of document.querySelectorAll('.inv')) {
     const t = b.dataset.type;
-    const left = (level().inventory[t] || 0) - countUsed(t);
+    const left = leftOf(t);
     b.querySelector('.count').textContent = left;
     b.classList.toggle('empty', left <= 0);
+    b.setAttribute('aria-label', `${PARTS[t].name}, осталось ${left}`);
   }
-  $('edit-tools').classList.toggle('disabled', !(state.mode === 'build' && state.selected >= 0));
-  $('btn-undo').disabled = !state.canUndo();
+  updateTools();
   const run = $('btn-run');
-  run.textContent = state.mode === 'run' ? '↺ Сброс' : '▶ Пуск';
-  run.classList.toggle('reset', state.mode === 'run');
-  if (state.mode === 'build') run.classList.remove('pulse');
-  const muted = isMuted();
-  $('btn-sound').textContent = muted ? '🔇' : '🔊';
-  $('btn-sound').setAttribute('aria-pressed', String(!muted));
-  $('btn-sound').setAttribute('aria-label', muted ? 'Включить звук' : 'Выключить звук');
+  const running = state.mode === 'run';
+  run.innerHTML = running ? `${icon('reset')}<span>Сброс</span>` : `${icon('play')}<span>Пуск</span>`;
+  run.classList.toggle('reset', running);
+  run.setAttribute('aria-label', running ? 'Сброс: вернуться к стройке' : 'Пуск: запустить машину');
+  if (!running) run.classList.remove('pulse');
   updateTutorial();
 }
 
@@ -158,55 +303,219 @@ let toastTimer = 0;
 function toast(text, ms = 3000) {
   const t = $('toast');
   t.textContent = text;
-  t.classList.remove('hidden');
+  t.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.add('hidden'), ms);
+  toastTimer = setTimeout(() => { t.hidden = true; }, ms);
 }
 
-function openOverlay(html, cls = '') {
-  const card = $('card');
-  card.className = 'card ' + cls;
-  card.innerHTML = html;
-  $('overlay').classList.remove('hidden');
-  const first = card.querySelector('button.primary, button:not([disabled])');
-  if (first) first.focus({ preventScroll: true });
+// ---------- Нижний лист: неудача и подсказка ----------
+function showSheet(html, onAction) {
+  const sh = $('sheet');
+  sh.innerHTML = html;
+  sh.hidden = false;
+  sh.onclick = (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    sfx.tap();
+    onAction(b.dataset.act);
+  };
+  const first = sh.querySelector('.btn-go') || sh.querySelector('button');
+  if (first && matchMedia('(pointer: fine)').matches && !matchMedia('(pointer: coarse)').matches) first.focus({ preventScroll: true });
 }
-function closeOverlay() { $('overlay').classList.add('hidden'); }
-const overlayOpen = () => !$('overlay').classList.contains('hidden');
+function hideSheet() { const sh = $('sheet'); sh.hidden = true; sh.innerHTML = ''; }
 
-function showMenu() {
-  const items = LEVELS.map((l, i) => {
-    const stars = progress.stars(l.id);
-    const open = isUnlocked(i) || i === state.levelIdx;
-    const cur = i === state.levelIdx ? ' current' : '';
-    if (!open) return `<button class="lvl locked" disabled aria-label="Уровень ${l.id} закрыт">🔒</button>`;
-    return `<button class="lvl ${stars ? 'done' : ''}${cur}" data-i="${i}" aria-label="Уровень ${l.id}${stars ? ', звёзд: ' + stars : ''}">
-      <b>${l.id}</b><span class="lvl-stars">${starsHtml(stars)}</span></button>`;
-  }).join('');
-  openOverlay(`<h2>Уровни</h2>
-    <div class="total-stars">★ ${progress.totalStars()} из ${LEVELS.length * 3}</div>
-    <div class="levels">${items}</div>
-    <p class="muted">Меньше деталей — больше звёзд. Следующий уровень открывается после прохождения.</p>
-    ${progress.status === 'newer' ? '<p class="muted">Прогресс сохранён более новой версией игры и здесь не меняется.</p>' : ''}
-    <div class="row"><button class="secondary" data-act="close">Закрыть</button></div>`, 'menu');
+function showFail() {
+  state.fails++;
+  const soft = state.fails >= 2;
+  const canGhost = state.ghostCount < level().solution.length;
+  showSheet(`<h3 id="sheet-title">Почти! Цепочка остановилась</h3>
+    <p>${soft ? esc(level().hint) : 'Поправь детали и запусти ещё раз.'}</p>
+    <div class="row">
+      <button class="btn btn-go" data-act="fix">${icon('reset')}Поправить</button>
+      ${soft && canGhost ? `<button class="btn" data-act="ghost">${icon('hint')}Показать место</button>` : ''}
+    </div>`, (act) => {
+    if (act === 'fix') toBuild();
+    if (act === 'ghost') { toBuild(); revealGhost(); }
+  });
 }
 
+function showHint() {
+  const canGhost = state.ghostCount < level().solution.length;
+  showSheet(`<h3 id="sheet-title">Подсказка</h3>
+    <p>${esc(level().hint)}</p>
+    <div class="row">
+      <button class="btn btn-go" data-act="ok">${icon('check')}Понятно</button>
+      ${canGhost ? `<button class="btn" data-act="ghost">${icon('hint')}${state.ghostCount ? 'Ещё одно место' : 'Показать место'}</button>` : ''}
+    </div>`, (act) => {
+    hideSheet();
+    if (act === 'ghost') { if (state.mode === 'run') toBuild(); revealGhost(); }
+  });
+}
+
+// Контур одной детали эталонного решения: мягкая подсказка, которую игрок просит сам
+function revealGhost() {
+  state.ghostCount = Math.min(level().solution.length, state.ghostCount + 1);
+  updateTutorial();
+  const g = level().solution[state.ghostCount - 1];
+  toast(`Пунктир — место для детали «${PARTS[g.type].name}»`, 3000);
+}
+
+// ---------- Окна ----------
+function openPause() {
+  if (screen !== 'game' || modals.count) return;
+  cancelInput();
+  state.paused = true;
+  updateTools();
+  modals.open(`<h2>Пауза</h2>
+    <p class="muted">${esc(level().name)} · уровень ${levelNum(state.levelIdx)}</p>
+    <div class="stack">
+      <button class="btn btn-go btn-block" data-act="resume" data-autofocus>${icon('play')}Продолжить</button>
+      <button class="btn btn-block" data-act="clear">${icon('reset')}Начать уровень заново</button>
+      <div class="row">
+        <button class="btn" data-act="levels">${icon('levels')}Уровни</button>
+        <button class="btn" data-act="settings">${icon('gear')}Настройки</button>
+      </div>
+      <button class="btn btn-ghost btn-block" data-act="home">${icon('home')}Главное меню</button>
+    </div>`, {
+    cls: 'pause', label: 'Пауза',
+    onClose: () => { state.paused = false; last = performance.now(); updateTools(); },
+    onAction(act) {
+      sfx.tap();
+      if (act === 'resume') modals.close();
+      if (act === 'clear') { modals.close(); clearLevel(); }
+      if (act === 'levels') showScreen('levels');
+      if (act === 'settings') openSettings();
+      if (act === 'home') showScreen('title');
+    },
+  });
+}
+
+function clearLevel() {
+  if (state.mode === 'run') state.toBuild();
+  if (state.parts.length) { state.pushUndo(); state.parts = []; }
+  state.selected = -1;
+  renderer.pops.clear();
+  rebuild();
+}
+
+function settingsHtml() {
+  const s = progress.settings;
+  const range = (key, ic, label) => `<div class="setting">${icon(ic)}<label for="set-${key}">${label}</label>
+    <input type="range" id="set-${key}" data-key="${key}" min="0" max="100" step="5" value="${Math.round(s[key] * 100)}" aria-valuetext="${Math.round(s[key] * 100)}%">
+    <output for="set-${key}">${Math.round(s[key] * 100)}</output></div>`;
+  const sw = (key, ic, label, on) => `<div class="setting">${icon(ic)}<span class="label" id="lbl-${key}">${label}</span>
+    <button class="btn switch" role="switch" data-act="toggle" data-key="${key}" aria-checked="${on}" aria-labelledby="lbl-${key}"></button></div>`;
+  return `<h2>Настройки</h2>
+    <button class="btn btn-icon btn-ghost card-close" data-act="close" aria-label="Закрыть">${icon('close')}</button>
+    ${range('sfx', 'sound', 'Звуки')}
+    ${range('music', 'music', 'Музыка')}
+    ${sw('vibration', 'vibe', 'Вибрация', s.vibration)}
+    ${sw('reducedMotion', 'motion', 'Меньше движения', reducedMotion())}
+    <div class="stack">
+      <button class="btn btn-go btn-block" data-act="close">${icon('check')}Готово</button>
+      <button class="btn btn-ghost btn-block" data-act="reset">Сбросить прогресс…</button>
+    </div>
+    ${progress.readOnly ? '<p class="muted">Прогресс сохранён более новой версией игры и здесь не меняется.</p>' : ''}`;
+}
+
+function openSettings() {
+  const m = modals.open(settingsHtml(), {
+    cls: 'settings', label: 'Настройки',
+    onAction(act, btn) {
+      if (act === 'toggle') {
+        const key = btn.dataset.key;
+        const next = btn.getAttribute('aria-checked') !== 'true';
+        progress.setSetting(key, next);
+        btn.setAttribute('aria-checked', String(next));
+        applySettings();
+        sfx.tap();
+        if (key === 'vibration' && next) vibrate(15);
+      }
+      if (act === 'reset') confirmReset();
+    },
+  });
+  m.card.addEventListener('input', (e) => {
+    const r = e.target;
+    if (r.type !== 'range') return;
+    const v = Number(r.value) / 100;
+    progress.setSetting(r.dataset.key, v);
+    r.setAttribute('aria-valuetext', `${r.value}%`);
+    r.nextElementSibling.textContent = r.value;
+    unlockAudio();
+    applySettings();
+  });
+  m.card.addEventListener('change', (e) => { if (e.target.dataset.key === 'sfx') sfx.place(); });
+}
+
+function confirmReset() {
+  modals.open(`<h2>Сбросить прогресс?</h2>
+    <p>Все звёзды и открытые уровни пропадут. Настройки звука останутся.</p>
+    <div class="row">
+      <button class="btn" data-act="close" data-autofocus>Отмена</button>
+      <button class="btn btn-danger" data-act="yes">Сбросить</button>
+    </div>`, {
+    cls: 'confirm', label: 'Подтверждение сброса',
+    onAction(act) {
+      if (act !== 'yes') return;
+      progress.reset();
+      modals.closeAll();
+      loadLevel(0);
+      showScreen('title');
+      toast('Прогресс сброшен');
+    },
+  });
+}
+
+let starTimers = [];
 function showWin() {
-  const { stars, secs } = state.result;
-  const last = state.levelIdx === LEVELS.length - 1;
+  if (modals.count) modals.closeAll();
+  hideSheet();
+  const { stars, secs, record } = state.result;
+  const idx = state.levelIdx;
+  const lastLevel = idx === LEVELS.length - 1;
+  const nextIdx = idx + 1;
+  const chapterDone = !lastLevel && LEVELS[nextIdx].chapter !== level().chapter;
   const { par } = parFor(level());
   const used = state.parts.length;
-  const tip = stars < 3 ? `<p class="muted">Деталей: ${used}. Для ★★★ хватит ${par}.</p>` : `<p class="muted">Деталей: ${used} — идеально!</p>`;
-  openOverlay(`<h2>Получилось!</h2>
-    <div class="big-stars" aria-label="Звёзд: ${stars} из 3">${[0, 1, 2].map((i) => `<span class="star ${i < stars ? 'on' : ''}" style="animation-delay:${0.15 + i * 0.25}s">★</span>`).join('')}</div>
-    <p>Цепочка сработала за <b>${secs.toFixed(1)} с</b>.${last ? '<br>Ты прошёл все уровни!' : ''}</p>
-    ${tip}
-    <div class="row">
-      ${last ? '<button class="primary" data-act="menu">Уровни</button>' : '<button class="primary" data-act="next">Дальше ▶</button>'}
-      <button class="secondary" data-act="share">Поделиться</button>
-      <button class="secondary" data-act="again">Ещё раз</button>
-    </div>`, 'win');
-  for (let i = 0; i < stars; i++) setTimeout(() => sfx.star(i), 150 + i * 250);
+  const title = lastLevel ? 'Ты собрал все машины!' : chapterDone ? 'Глава пройдена!' : 'Сработало!';
+  const tip = stars < 3 ? `Для трёх звёзд хватит ${par} ${plural(par, 'детали', 'деталей', 'деталей')}.` : 'Идеально — меньше деталей не бывает.';
+  modals.open(`${record ? '<div class="badge">Новый рекорд</div>' : ''}<h2>${title}</h2>
+    <div class="big-stars" aria-label="Звёзд: ${stars} из 3">${[0, 1, 2].map((i) => `<span class="${i === 1 ? 'mid' : ''}">${icon('star', i < stars ? 'on' : '')}</span>`).join('')}</div>
+    <div class="facts">
+      <div class="fact"><b>${secs.toFixed(1)} с</b>время</div>
+      <div class="fact"><b>${used}</b>${plural(used, 'деталь', 'детали', 'деталей')}</div>
+    </div>
+    <p class="muted">${tip}${chapterDone ? `<br>Открыта глава «${esc(chapterOf(LEVELS[nextIdx]).name)}».` : ''}</p>
+    <div class="stack">
+      ${lastLevel ? `<button class="btn btn-go btn-block btn-xl" data-act="levels">${icon('levels')}К уровням</button>`
+        : `<button class="btn btn-go btn-block btn-xl" data-act="next">Дальше${icon('next')}</button>`}
+      <div class="row">
+        <button class="btn" data-act="again">${icon('reset')}Ещё раз</button>
+        <button class="btn" data-act="share">${icon('share')}Поделиться</button>
+      </div>
+    </div>`, {
+    cls: 'win', label: 'Уровень пройден', dismissible: false,
+    onAction(act) {
+      sfx.tap();
+      if (act === 'next') { modals.closeAll(); loadLevel(nextIdx); showScreen('game'); }
+      if (act === 'levels') showScreen('levels');
+      if (act === 'again') { modals.closeAll(); toBuild(); }
+      if (act === 'share') share();
+    },
+  });
+  starTimers.forEach(clearTimeout);
+  starTimers = [];
+  const delay = reducedMotion() ? 0 : 1;
+  for (let i = 0; i < stars; i++) starTimers.push(setTimeout(() => { sfx.star(i); vibrate(8); }, (150 + i * 250) * delay));
+  const starEls = document.querySelectorAll('.win .big-stars .on');
+  starEls.forEach((el, i) => { el.style.animationDelay = `${(0.15 + i * 0.25) * delay}s`; });
+}
+
+function plural(n, one, few, many) {
+  const m10 = n % 10, m100 = n % 100;
+  if (m10 === 1 && m100 !== 11) return one;
+  if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return few;
+  return many;
 }
 
 // ---------- Поделиться ----------
@@ -214,21 +523,19 @@ const isPhone = () => matchMedia('(pointer: coarse)').matches;
 
 async function share() {
   const url = location.origin + location.pathname + buildHash(level().id, state.parts);
-  const text = `Цепная реакция, уровень ${level().id} «${level().name}». Повтори, если сможешь!`;
+  const text = `«Цепная реакция», уровень ${levelNum(state.levelIdx)} «${level().name}». Повтори, если сможешь!`;
   const data = { title: 'Цепная реакция', text, url };
-  // На телефоне — системное меню «Поделиться»
   if (isPhone() && navigator.share && (!navigator.canShare || navigator.canShare(data))) {
     try { await navigator.share(data); return 'shared'; } catch (e) { if (e && e.name === 'AbortError') return 'aborted'; }
   }
-  // На компьютере (и если меню недоступно) — копируем ссылку
   try {
     await navigator.clipboard.writeText(url);
-    toast('Ссылка скопирована — отправь её другу!');
+    toast('Ссылка скопирована — отправь её другу');
     return 'copied';
   } catch {
-    openOverlay(`<h2>Поделиться</h2><p>Скопируй ссылку на своё решение:</p>
+    modals.open(`<h2>Поделиться</h2><p>Скопируй ссылку на своё решение:</p>
       <input class="share-input" readonly value="${esc(url)}" aria-label="Ссылка на решение">
-      <div class="row"><button class="secondary" data-act="close">Готово</button></div>`);
+      <div class="stack"><button class="btn btn-go btn-block" data-act="close">Готово</button></div>`, { cls: 'share', label: 'Поделиться' });
     const input = document.querySelector('.share-input');
     input.addEventListener('focus', () => input.select());
     input.focus();
@@ -236,27 +543,20 @@ async function share() {
   }
 }
 
-$('overlay').addEventListener('click', (e) => {
-  const btn = e.target.closest('button');
-  if (!btn) { if (e.target.id === 'overlay') closeOverlay(); return; }
-  sfx.tap();
-  if (btn.dataset.i) loadLevel(Number(btn.dataset.i));
-  const act = btn.dataset.act;
-  if (act === 'close') closeOverlay();
-  if (act === 'next') loadLevel(state.levelIdx + 1);
-  if (act === 'menu') showMenu();
-  if (act === 'again') toBuild();
-  if (act === 'share') share();
-});
-
+// ---------- Кнопки ----------
 function onTap(id, fn) {
   $(id).addEventListener('click', (e) => { unlockAudio(); fn(e); });
 }
-onTap('btn-menu', () => { sfx.tap(); showMenu(); });
-onTap('btn-hint', () => { sfx.tap(); toast('Подсказка: ' + level().hint, 5000); });
-onTap('btn-sound', () => { setMuted(!isMuted()); progress.setMuted(isMuted()); sfx.tap(); updateUI(); });
-onTap('btn-run', () => { state.mode === 'run' ? (sfx.tap(), toBuild()) : startRun(); });
-onTap('btn-share', () => { sfx.tap(); share(); });
+onTap('btn-play', () => { sfx.tap(); openLevel(continueIdx()); });
+onTap('btn-levels', () => { sfx.tap(); showScreen('levels'); });
+onTap('btn-title-settings', () => { sfx.tap(); openSettings(); });
+document.querySelector('#scr-levels [data-act="home"]').addEventListener('click', () => { sfx.tap(); showScreen('title'); });
+onTap('btn-pause', () => { sfx.tap(); openPause(); });
+onTap('btn-hint', () => { sfx.tap(); if ($('sheet').hidden) showHint(); else hideSheet(); });
+onTap('btn-run', () => {
+  if (state.paused) return;
+  if (state.mode === 'run') { sfx.tap(); toBuild(); } else startRun();
+});
 onTap('btn-rot-l', () => rotateSelected(-SNAP_ANGLE));
 onTap('btn-rot-r', () => rotateSelected(SNAP_ANGLE));
 onTap('btn-del', deleteSelected);
@@ -264,7 +564,7 @@ onTap('btn-undo', undo);
 
 function rotateSelected(d) {
   const p = state.parts[state.selected];
-  if (!p || state.mode !== 'build') return;
+  if (!p || state.mode !== 'build' || state.paused || !canRotate(p.type)) return;
   state.pushUndo();
   p.a = normAngle((p.a || 0) + d);
   sfx.rotate();
@@ -272,7 +572,7 @@ function rotateSelected(d) {
   rebuild();
 }
 function deleteSelected() {
-  if (state.selected < 0 || state.mode !== 'build') return;
+  if (state.selected < 0 || state.mode !== 'build' || state.paused) return;
   state.pushUndo();
   state.parts.splice(state.selected, 1);
   state.selected = -1;
@@ -282,7 +582,8 @@ function deleteSelected() {
   rebuild();
 }
 function undo() {
-  if (!state.canUndo()) return;
+  if (!state.canUndo() || state.paused) return;
+  cancelInput();
   state.undo();
   state.selected = -1;
   renderer.pops.clear();
@@ -292,29 +593,55 @@ function undo() {
 
 // ---------- Ввод на поле ----------
 function hitPart(w) {
-  const pad = 16 / renderer.scale; // запас для пальца
+  const pad = 18 / renderer.scale; // запас для пальца
   for (let i = state.parts.length - 1; i >= 0; i--) {
     const p = state.parts[i];
     const def = PARTS[p.type];
+    if (!def) continue;
     const dx = w.x - p.x, dy = w.y - p.y;
     if (def.r) { if (Math.hypot(dx, dy) <= def.r + pad) return i; continue; }
     const a = -(p.a || 0) * Math.PI / 180;
     const lx = dx * Math.cos(a) - dy * Math.sin(a);
     const ly = dx * Math.sin(a) + dy * Math.cos(a);
-    if (Math.abs(lx) <= def.w / 2 + pad && Math.abs(ly) <= Math.max(def.h / 2 + pad, 22 / renderer.scale)) return i;
+    if (Math.abs(lx) <= Math.max(def.w / 2 + pad, 24 / renderer.scale) && Math.abs(ly) <= Math.max(def.h / 2 + pad, 24 / renderer.scale)) return i;
   }
   return -1;
 }
 
+function hitHandle(w) {
+  const p = state.parts[state.selected];
+  const h = renderer.handlePos(p);
+  if (!h) return false;
+  return Math.hypot(w.x - h.x, w.y - h.y) <= h.r + 12 / renderer.scale;
+}
+
 function clampWorld(x, y) {
-  return { x: Math.max(10, Math.min(WORLD_W - 10, x)), y: Math.max(10, Math.min(WORLD_H - 10, y)) };
+  return { x: clamp(x, 10, WORLD_W - 10), y: clamp(y, 10, WORLD_H - 10) };
+}
+
+function overPanel(e) {
+  const r = $('panel').getBoundingClientRect();
+  return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
 }
 
 function moveDrag(e) {
   const d = state.drag;
-  const w = renderer.toWorld(e.clientX, e.clientY);
   const p = state.parts[d.index];
+  if (!p) return;
+  const w = renderer.toWorld(e.clientX, e.clientY);
+  if (d.mode === 'rotate') {
+    const dx = w.x - p.x, dy = w.y - p.y;
+    if (Math.hypot(dx, dy) < 8) return;
+    const deg = handleAxis(p.type) === 'x' ? Math.atan2(dy, dx) * 180 / Math.PI : Math.atan2(dx, -dy) * 180 / Math.PI;
+    const a = normAngle(snap(deg, SNAP_ANGLE));
+    if (a === p.a) return;
+    p.a = a;
+    sfx.rotate();
+    rebuild();
+    return;
+  }
   const c = clampWorld(snap(w.x + d.dx, SNAP_POS), snap(w.y + d.dy, SNAP_POS));
+  d.overPanel = overPanel(e);
   if (c.x === p.x && c.y === p.y) return;
   p.x = c.x;
   p.y = c.y;
@@ -322,45 +649,70 @@ function moveDrag(e) {
   rebuild();
 }
 
-function endDrag() {
+function endDrag(cancelled = false) {
   const d = state.drag;
   state.drag = null;
+  if (!d) return;
   const p = state.parts[d.index];
-  if (!p) return;
-  if (!inZones(level(), p.x, p.y)) {
+  if (!p) { rebuild(); return; }
+  if (d.mode === 'move' && d.overPanel && !cancelled) {
+    // Бросили деталь обратно на панель — убираем её
+    state.parts.splice(d.index, 1);
+    state.selected = -1;
+    renderer.pops.clear();
+    sfx.remove();
+  } else if (d.mode === 'move' && !inZones(level(), p.x, p.y)) {
     if (d.lastValid) { p.x = d.lastValid.x; p.y = d.lastValid.y; }
     else { state.parts.splice(d.index, 1); state.selected = -1; }
-    toast('Детали можно ставить только в светлой зоне', 2000);
+    if (!cancelled) toast('Детали ставятся только в светлой зоне', 2000);
   }
   // В историю попадает только реальное изменение
   if (JSON.stringify(d.before) !== JSON.stringify(state.snapshot())) {
     state.pushUndo(d.before);
-    sfx.place();
-    vibrate(10);
-    if (state.parts[d.index]) renderer.pop(d.index);
+    if (d.mode === 'move') { sfx.place(); vibrate(10); }
+    if (state.parts[d.index] && d.mode === 'move') renderer.pop(d.index);
   }
   rebuild();
 }
 
+// Отменить незаконченный жест (сворачивание вкладки, пауза, пуск, смена уровня)
+function cancelInput() {
+  if (state.pending) {
+    state.pending = null;
+    document.querySelectorAll('.inv.dragging').forEach((b) => b.classList.remove('dragging'));
+  }
+  if (state.drag) endDrag(true);
+}
+
 canvas.addEventListener('pointerdown', (e) => {
   unlockAudio();
-  if (state.mode !== 'build' || state.pending) return;
+  // Второй палец, пока первый что-то тащит, игнорируем: иначе два жеста дерутся за одну деталь
+  if (state.mode !== 'build' || state.paused || state.pending || state.drag) return;
+  if (!$('sheet').hidden) hideSheet();
   const w = renderer.toWorld(e.clientX, e.clientY);
+  if (state.selected >= 0 && hitHandle(w)) {
+    state.drag = { mode: 'rotate', index: state.selected, pointerId: e.pointerId, before: state.snapshot() };
+    try { canvas.setPointerCapture(e.pointerId); } catch { /* указатель уже ушёл */ }
+    sfx.pick();
+    return;
+  }
   const i = hitPart(w);
   state.selected = i;
   if (i >= 0) {
     const p = state.parts[i];
-    state.drag = { index: i, dx: p.x - w.x, dy: p.y - w.y, lastValid: { x: p.x, y: p.y }, before: state.snapshot() };
-    canvas.setPointerCapture(e.pointerId);
+    state.drag = { mode: 'move', index: i, pointerId: e.pointerId, dx: p.x - w.x, dy: p.y - w.y, lastValid: { x: p.x, y: p.y }, before: state.snapshot() };
+    try { canvas.setPointerCapture(e.pointerId); } catch { /* указатель уже ушёл */ }
     sfx.pick();
   }
   updateUI();
 });
-canvas.addEventListener('pointermove', (e) => { if (state.drag && !state.pending) moveDrag(e); });
-canvas.addEventListener('pointerup', () => { if (state.drag && !state.pending) endDrag(); });
-canvas.addEventListener('pointercancel', () => { if (state.drag && !state.pending) endDrag(); });
+const sameDragPointer = (e) => state.drag && !state.pending && e.pointerId === state.drag.pointerId;
+canvas.addEventListener('pointermove', (e) => { if (sameDragPointer(e)) moveDrag(e); });
+canvas.addEventListener('pointerup', (e) => { if (sameDragPointer(e)) endDrag(); });
+canvas.addEventListener('pointercancel', (e) => { if (sameDragPointer(e)) endDrag(true); });
+canvas.addEventListener('lostpointercapture', (e) => { if (sameDragPointer(e)) endDrag(); });
 canvas.addEventListener('wheel', (e) => {
-  if (state.mode !== 'build') return;
+  if (state.mode !== 'build' || state.paused) return;
   e.preventDefault();
   const i = state.selected >= 0 ? state.selected : hitPart(renderer.toWorld(e.clientX, e.clientY));
   if (i < 0) return;
@@ -368,14 +720,18 @@ canvas.addEventListener('wheel', (e) => {
   rotateSelected(e.deltaY > 0 ? SNAP_ANGLE : -SNAP_ANGLE);
 }, { passive: false });
 
-// Перетаскивание из инвентаря (или тап — деталь появится в зоне)
+// Перетаскивание из панели (или тап — деталь появится в зоне)
 function onInventoryDown(e, type) {
   unlockAudio();
-  if (state.mode !== 'build') { toast('Сначала нажми «Сброс»'); return; }
-  if ((level().inventory[type] || 0) - countUsed(type) <= 0) { toast('Такие детали закончились'); sfx.fail(); return; }
+  if (state.paused) return;
+  if (state.pending || state.drag) return;
+  if (state.mode !== 'build') { toast('Сначала нажми «Сброс»'); sfx.denied(); return; }
+  if (leftOf(type) <= 0) { toast(`${PARTS[type].name}: больше не осталось`); sfx.denied(); return; }
   e.preventDefault();
   sfx.pick();
-  state.pending = { type, pointerId: e.pointerId, created: false, touch: e.pointerType === 'touch', before: state.snapshot() };
+  hideSheet();
+  e.currentTarget.classList.add('dragging');
+  state.pending = { type, pointerId: e.pointerId, created: false, touch: e.pointerType !== 'mouse', before: state.snapshot(), x0: e.clientX, y0: e.clientY };
 }
 
 function overCanvas(e) {
@@ -392,10 +748,10 @@ window.addEventListener('pointermove', (e) => {
     const c = clampWorld(snap(w.x, SNAP_POS), snap(w.y - lift, SNAP_POS));
     state.parts.push({ type: pd.type, x: c.x, y: c.y, a: 0 });
     state.selected = state.parts.length - 1;
-    state.drag = { index: state.selected, dx: 0, dy: -lift, lastValid: inZones(level(), c.x, c.y) ? c : null, before: pd.before };
+    state.drag = { mode: 'move', index: state.selected, pointerId: pd.pointerId, dx: 0, dy: -lift, lastValid: inZones(level(), c.x, c.y) ? c : null, before: pd.before };
     pd.created = true;
     rebuild();
-  } else if (pd.created) {
+  } else if (pd.created && state.drag) {
     moveDrag(e);
   }
 });
@@ -403,21 +759,27 @@ function endPending(e) {
   const pd = state.pending;
   if (!pd || e.pointerId !== pd.pointerId) return;
   state.pending = null;
-  if (pd.created) { endDrag(); return; }
+  document.querySelectorAll('.inv.dragging').forEach((b) => b.classList.remove('dragging'));
+  if (pd.created) { endDrag(e.type === 'pointercancel'); return; }
   if (e.type === 'pointercancel') return;
-  // Тап по кнопке: ставим деталь в свободное место зоны
-  const spot = findFreeSpot(pd.type);
-  state.pushUndo(pd.before);
-  state.parts.push({ type: pd.type, x: spot.x, y: spot.y, a: 0 });
+  placeByTap(pd.type, pd.before);
+}
+window.addEventListener('pointerup', endPending);
+window.addEventListener('pointercancel', endPending);
+
+// Тап по кнопке детали: ставим её в свободное место зоны
+function placeByTap(type, before = state.snapshot()) {
+  if (state.mode !== 'build' || state.paused || leftOf(type) <= 0) return;
+  const spot = findFreeSpot(type);
+  state.pushUndo(before);
+  state.parts.push({ type, x: spot.x, y: spot.y, a: 0 });
   state.selected = state.parts.length - 1;
   renderer.pop(state.selected);
   sfx.place();
   vibrate(10);
   rebuild();
-  if (!tutorialActive()) toast('Перетащи деталь на нужное место, поверни кнопками ⟲ ⟳', 2500);
+  if (!tutorialActive()) toast(canRotate(type) ? 'Тащи деталь на место, крути за круглую ручку' : 'Тащи шар на нужное место', 2500);
 }
-window.addEventListener('pointerup', endPending);
-window.addEventListener('pointercancel', endPending);
 
 function findFreeSpot(type) {
   const z = level().zones[0];
@@ -436,8 +798,16 @@ function findFreeSpot(type) {
 }
 
 window.addEventListener('keydown', (e) => {
-  if (overlayOpen()) { if (e.key === 'Escape') closeOverlay(); return; }
-  if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); unlockAudio(); state.mode === 'run' ? toBuild() : startRun(); }
+  if (modals.count || screen !== 'game') return;
+  const tag = e.target && e.target.tagName;
+  if (e.key === 'Escape') { e.preventDefault(); openPause(); return; }
+  // Пробел и Enter на сфокусированной кнопке нажимают её саму, а не «Пуск»
+  if ((e.key === ' ' || e.key === 'Enter') && tag !== 'BUTTON' && tag !== 'INPUT') {
+    e.preventDefault();
+    unlockAudio();
+    if (state.mode === 'run') toBuild(); else startRun();
+    return;
+  }
   if (state.mode !== 'build') return;
   if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'я')) { e.preventDefault(); undo(); return; }
   if (e.key === 'q' || e.key === 'й' || e.key === 'ArrowLeft') rotateSelected(-SNAP_ANGLE);
@@ -451,13 +821,14 @@ function handleEvents(events) {
     if (ev.type === 'impact') {
       sfx.impact(ev.speed, ev.kinds);
       if (ev.speed > 5) {
-        renderer.addShake(Math.min(0.35, ev.speed * 0.025));
-        renderer.burst(ev.x, ev.y, 5, { colors: ['#ffffff', '#d7dde8'], speed: 2, up: 1, size: 5, shape: 'circle', gravity: 0.05, decay: 0.04 });
+        renderer.addShake(Math.min(0.3, ev.speed * 0.02));
+        renderer.burst(ev.x, ev.y, 5, { colors: ['#FFFFFF', '#E2D5C0'], speed: 2, up: 1, size: 5, shape: 'circle', gravity: 0.05, decay: 0.04 });
       }
     } else if (ev.type === 'bounce') {
       sfx.bounce();
       renderer.addShake(0.15);
-      renderer.burst(ev.x, ev.y + 10, 8, { colors: ['#27ae60', '#f2c94c'], speed: 3, size: 5, shape: 'circle', decay: 0.04 });
+      renderer.burst(ev.x, ev.y + 10, 8, { colors: ['#2FA35A', '#F4C542'], speed: 3, size: 5, shape: 'circle', decay: 0.04 });
+      vibrate(6);
     } else if (ev.type === 'win') {
       state.sim._wonAt = renderer.time;
       sfx.win(state.sim.goal.type);
@@ -468,80 +839,141 @@ function handleEvents(events) {
   }
 }
 
+// Демо-машина на титульном экране
+const title = { sim: null, acc: 0, restartAt: 0 };
+function titleRestart() {
+  destroySim(title.sim);
+  title.sim = createSim(DEMO, DEMO.solution);
+  title.acc = 0;
+  title.restartAt = 0;
+  titleRenderer.clearEffects();
+}
+function titleTick(dt, now) {
+  if (!title.sim) titleRestart();
+  const s = title.sim;
+  title.acc += dt * 1000;
+  let n = 0;
+  while (title.acc >= STEP_MS && n < 4) {
+    s.step();
+    for (const ev of s.events) {
+      if (ev.type === 'win') { s._wonAt = titleRenderer.time; titleRenderer.burst(ev.x, ev.y, 50, { speed: 6, up: 4 }); }
+    }
+    title.acc -= STEP_MS;
+    n++;
+    if (!title.restartAt && ((s.won && s.steps > s.winStep + 150) || simFailed(s))) title.restartAt = now + 1200;
+  }
+  if (n === 4) title.acc = 0;
+  if (title.restartAt && now >= title.restartAt) titleRestart();
+  titleRenderer.draw({ sim: title.sim, mode: 'run', selected: -1, invalid: null, zones: [], decorOnly: true }, dt);
+}
+
 let last = performance.now();
 function frame(now) {
-  const dt = Math.min(0.05, (now - last) / 1000);
+  const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
   last = now;
-  for (const ev of state.tick(dt, handleEvents)) {
-    if (ev === 'win') {
-      progress.complete(level().id, state.result.stars);
-      if (state.levelIdx === 0) progress.setTutorialDone();
+  if (screen === 'title') titleTick(dt, now);
+  if (screen === 'game') {
+    const out = state.paused ? [] : state.tick(dt, handleEvents);
+    for (const ev of out) {
+      if (ev === 'win') {
+        state.result.record = progress.complete(level().id, state.result.stars);
+        if (state.levelIdx === 0) progress.setTutorialDone();
+      }
+      if (ev === 'fail') {
+        sfx.fail();
+        vibrate(20);
+        music.setQuiet(true);
+        $('btn-run').classList.add('pulse');
+        showFail();
+      }
+      if (ev === 'showWin') showWin();
     }
-    if (ev === 'fail') {
-      sfx.fail();
-      toast('Не сработало 🙈 Жми «Сброс», поправь детали и попробуй снова', 4000);
-      $('btn-run').classList.add('pulse');
-    }
-    if (ev === 'showWin') showWin();
+    renderer.draw({
+      sim: state.sim,
+      mode: state.mode,
+      selected: state.paused ? -1 : state.selected,
+      invalid: state.invalid,
+      zones: level().zones,
+      parts: state.parts,
+    }, state.paused ? 0 : dt);
   }
-  renderer.draw({
-    sim: state.sim,
-    mode: state.mode,
-    selected: state.selected,
-    invalid: state.invalid,
-    zones: level().zones,
-  }, dt);
   requestAnimationFrame(frame);
 }
 
 function resize() {
   const r = $('stage').getBoundingClientRect();
-  renderer.resize(Math.max(50, r.width), Math.max(50, r.height));
+  if (r.width < 2 || r.height < 2) return;
+  // Задание показываем табличкой над полем, если над полем есть место (портрет);
+  // иначе — второй строкой в шапке, чтобы табличка ничего не закрывала на поле.
+  const chipH = 48;
+  const roomAbove = r.height - Math.min(r.width, r.height) >= chipH * 2 - 8;
+  document.body.classList.toggle('task-in-header', !roomAbove);
+  renderer.padTop = roomAbove ? chipH : 0;
+  renderer.resize(r.width, r.height);
+}
+function resizeTitle() {
+  const r = titleCanvas.getBoundingClientRect();
+  if (r.width < 2 || r.height < 2) return;
+  const top = document.querySelector('.title-top').getBoundingClientRect();
+  const bottom = document.querySelector('.title-bottom').getBoundingClientRect();
+  if (r.width > r.height * 1.25) {
+    // Альбом: меню слева, машина справа
+    titleRenderer.padTop = 24; titleRenderer.padBottom = 24;
+    titleRenderer.padLeft = Math.max(top.right, bottom.right) - r.left + 16;
+    titleRenderer.padRight = 24;
+  } else {
+    // Портрет: машина между логотипом и кнопками
+    titleRenderer.padLeft = 0; titleRenderer.padRight = 0;
+    titleRenderer.padTop = Math.max(0, top.bottom - r.top - 10);
+    titleRenderer.padBottom = Math.max(0, r.bottom - bottom.top - 20);
+  }
+  titleRenderer.resize(r.width, r.height);
 }
 new ResizeObserver(resize).observe($('stage'));
-window.addEventListener('resize', resize);
+new ResizeObserver(resizeTitle).observe(titleCanvas);
+window.addEventListener('resize', () => { resize(); resizeTitle(); });
 
-// Свёрнутая вкладка: глушим звук, а после возвращения не «догоняем» физику рывком
+// Свёрнутая вкладка: глушим звук, отпускаем жест, ставим игру на паузу;
+// после возвращения физика не «догоняет» пропущенное время рывком
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) suspendAudio();
+  if (document.hidden) {
+    suspendAudio();
+    cancelInput();
+    if (screen === 'game' && !modals.count) openPause();
+  } else {
+    resumeAudio();
+  }
   last = performance.now();
   state.acc = 0;
 });
 
 // Открыли ссылку на решение в уже запущенной игре (меняется только хэш)
-let lastHash = '';
 window.addEventListener('hashchange', () => {
   if (location.hash === lastHash) return;
-  const h = parseHash(location.hash);
-  const i = h ? LEVELS.findIndex((l) => l.id === h.levelId) : -1;
-  if (i < 0 || (!isUnlocked(i) && !h.parts.length)) return;
-  const parts = h.parts.filter((p) => inZones(LEVELS[i], p.x, p.y));
-  loadLevel(i, checkInventory(LEVELS[i], parts) ? parts : [], parts.length > 0);
+  const link = resolveLink(LEVELS, location.hash);
+  if (!link || (!isUnlocked(link.idx) && !link.parts.length)) return;
+  openLevel(link.idx, link.parts, link.parts.length > 0);
 });
 
 // ---------- Старт ----------
 function boot() {
-  const fromHash = parseHash(location.hash);
-  let idx = -1, parts = [];
-  if (fromHash) {
-    const i = LEVELS.findIndex((l) => l.id === fromHash.levelId);
-    if (i >= 0) {
-      idx = i;
-      parts = fromHash.parts.filter((p) => inZones(LEVELS[i], p.x, p.y));
-      if (!checkInventory(LEVELS[i], parts)) parts = [];
-    }
+  const link = resolveLink(LEVELS, location.hash);
+  if (link && (isUnlocked(link.idx) || link.parts.length)) {
+    loadLevel(link.idx, link.parts, link.parts.length > 0);
+    showScreen('game');
+  } else {
+    loadLevel(continueIdx());
+    showScreen('title');
   }
-  if (idx < 0) {
-    // продолжаем с первого непройденного уровня
-    const firstOpen = LEVELS.findIndex((l) => !progress.isDone(l.id));
-    idx = firstOpen < 0 ? 0 : firstOpen;
-  }
-  loadLevel(idx, parts, !!(fromHash && parts.length));
-  resize();
+  if (document.fonts && document.fonts.load) document.fonts.load("800 16px 'Nunito'").catch(() => {});
   requestAnimationFrame(frame);
 }
 
 // Для автоматических проверок в браузере
-window.__game = { state, LEVELS, loadLevel, startRun, toBuild, progress, share, showMenu, renderer };
+window.__game = {
+  state, LEVELS, CHAPTERS, progress, renderer, modals,
+  loadLevel, openLevel, startRun, toBuild, share, showScreen, openPause, openSettings, showWin,
+  get screen() { return screen; },
+};
 
 boot();

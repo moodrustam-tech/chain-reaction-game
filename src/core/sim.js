@@ -1,7 +1,7 @@
 // Детерминированная симуляция уровня. Не зависит от DOM: работает и в браузере, и в Node.
 import Matter from 'matter-js';
 import {
-  PARTS, SPRING_SPEED, FAN_RANGE, FAN_WIDTH, FAN_ACCEL_NEAR, FAN_ACCEL_FAR,
+  PARTS, isPartType, SPRING_SPEED, FAN_RANGE, FAN_WIDTH, FAN_ACCEL_NEAR, FAN_ACCEL_FAR,
 } from './parts.js';
 
 const { Engine, Bodies, Body, Composite, Events, Common } = Matter;
@@ -15,6 +15,10 @@ const BASKET_HOLD = 30; // сколько шагов шар должен про�
 const REST_STEPS = 90; // если всё замерло столько шагов — попытка закончилась
 
 const DEG = Math.PI / 180;
+// Потолок скорости (единиц мира за шаг) против туннелирования: тело не должно за один шаг
+// пролететь сквозь самую тонкую пару «домино 10 + доска 14». Эталонные решения разгоняются
+// максимум до ~20,3 (уровень «Пинг-понг»), поэтому ограничение их не меняет.
+export const MAX_SPEED = 22;
 
 const COLORS = {
   wall: '#3d4a6b',
@@ -126,7 +130,13 @@ export function createSim(level, parts) {
     goalBody.plugin = { kind: 'cat' };
   }
 
-  const placed = parts.map((p, i) => add(makeBody(p, 'player', i)));
+  // Детали игрока: неизвестный тип или нечисловые координаты пропускаем, а не роняем игру.
+  // Индекс (plugin.index) остаётся индексом в массиве parts.
+  const placed = [];
+  parts.forEach((p, i) => {
+    if (!p || !isPartType(p.type) || !Number.isFinite(p.x) || !Number.isFinite(p.y)) return;
+    placed.push(add(makeBody({ ...p, a: Number.isFinite(p.a) ? p.a : 0 }, 'player', i)));
+  });
 
   Composite.add(engine.world, bodies);
 
@@ -212,6 +222,15 @@ function applyBounces(sim) {
   sim.pendingBounces.length = 0;
 }
 
+function clampSpeeds(sim) {
+  for (const b of sim.dynamics) {
+    const v = b.velocity;
+    const sp = Math.hypot(v.x, v.y);
+    if (!Number.isFinite(sp)) { Body.setVelocity(b, { x: 0, y: 0 }); continue; }
+    if (sp > MAX_SPEED) Body.setVelocity(b, { x: (v.x / sp) * MAX_SPEED, y: (v.y / sp) * MAX_SPEED });
+  }
+}
+
 function checkGoal(sim) {
   const g = sim.goal;
   if (g.type === 'basket' && sim.target) {
@@ -230,8 +249,10 @@ function checkGoal(sim) {
 function stepSim(sim, springs, fans) {
   sim.events.length = 0;
   applyFans(sim, fans);
+  clampSpeeds(sim); // и до шага: скорость могли задать снаружи (батут, правка в редакторе)
   Engine.update(sim.engine, STEP_MS);
   applyBounces(sim);
+  clampSpeeds(sim);
   checkGoal(sim);
   sim.steps++;
 

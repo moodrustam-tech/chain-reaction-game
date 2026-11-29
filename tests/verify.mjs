@@ -4,7 +4,8 @@
 // 3) симуляция детерминирована (два прогона дают одинаковый результат);
 // 4) решение переживает кодирование в ссылку и обратно и проходит уровень после декодирования.
 import { readFileSync } from 'node:fs';
-import { LEVELS } from '../src/core/levels.js';
+import { LEVELS, CHAPTERS } from '../src/core/levels.js';
+import { DEMO } from '../src/core/demo.js';
 import { runToEnd, createSim } from '../src/core/sim.js';
 import { validateParts } from '../src/core/rules.js';
 import { encodeParts, decodeParts, buildHash, parseHash } from '../src/core/share.js';
@@ -23,8 +24,8 @@ function fingerprint(sim) {
   return sim.dynamics.map((b) => `${b.position.x.toFixed(6)},${b.position.y.toFixed(6)},${b.angle.toFixed(6)}`).join('|');
 }
 
-for (const level of LEVELS) {
-  console.log(`Уровень ${level.id} «${level.name}»`);
+for (const [n, level] of LEVELS.entries()) {
+  console.log(`Уровень ${n + 1} «${level.name}» (id ${level.id}, глава ${level.chapter})`);
   const sol = level.solution;
   check(sol.length > 0, 'есть эталонное решение');
   check(validateParts(level, sol), 'решение укладывается в инвентарь и зоны, детали не пересекаются');
@@ -52,7 +53,15 @@ for (const level of LEVELS) {
 
 console.log('Набор уровней:');
 check(LEVELS.length === 15, `уровней: ${LEVELS.length}`);
-check(LEVELS.every((l, i) => l.id === i + 1), 'номера уровней идут подряд с 1 (на них ссылаются сохранения и ссылки)');
+{
+  const ids = LEVELS.map((l) => l.id);
+  check(new Set(ids).size === ids.length && [...ids].sort((a, b) => a - b).every((id, i) => id === i + 1), 'id уровней уникальны и постоянны (1…15): на них ссылаются сохранения и ссылки');
+  check(LEVELS[0].id === 1, 'обучение — первый уровень');
+  check(CHAPTERS.length === 3 && CHAPTERS.every((c) => LEVELS.filter((l) => l.chapter === c.id).length === 5), '3 главы по 5 уровней');
+  check(LEVELS.every((l, i) => i === 0 || l.chapter >= LEVELS[i - 1].chapter), 'уровни идут по главам подряд');
+  check(LEVELS.every((l) => l.solution.every((p) => (l.inventory[p.type] || 0) > 0)), 'каждая деталь эталона есть в инвентаре уровня');
+  check(runToEnd(DEMO, DEMO.solution).won, 'демо-машина титульного экрана срабатывает');
+}
 check(starsFor({ solution: [1, 2] }, 2) === 3 && starsFor({ solution: [1, 2] }, 3) === 2 && starsFor({ solution: [1, 2] }, 5) === 1, 'звёзды: 3 за минимум деталей, 2 за +1, иначе 1');
 
 console.log('Обучение (уровень 1):');
@@ -121,7 +130,7 @@ console.log('Сохранения:');
   st.set('cr_progress', JSON.stringify({ done: [1, 2, 3] }));
   st.set('cr_muted', '1');
   const p = createProgress(st);
-  check(p.status === 'migrated' && p.stars(2) === 1 && p.muted, 'старый формат прототипа (v1) мигрирует в v' + SAVE_VERSION);
+  check(p.status === 'migrated' && p.stars(2) === 1 && p.settings.sfx === 0 && p.settings.music === 0, 'старый формат прототипа (v1) мигрирует в v' + SAVE_VERSION + ' (выключенный звук → громкости 0)');
   check(st.getJSON(SAVE_KEY).version === SAVE_VERSION, 'после миграции сохранение записано с номером версии');
   check(p.complete(2, 3) && !p.complete(2, 2) && p.stars(2) === 3, 'хранится лучший результат по звёздам');
   const reread = createProgress(st);
@@ -167,6 +176,9 @@ console.log('Сброс и смена уровня:');
   s3.startRun();
   check(runUntil(s3, 'showWin', 25) && s3.result.stars >= 1, 'без сброса экран победы показывается');
 }
+
+// Ошибки из ревью, краевые случаи и фаззинг — tests/robust.mjs
+await (await import('./robust.mjs')).run(check);
 
 if (failed) {
   console.log(`\nПровалено проверок: ${failed}`);

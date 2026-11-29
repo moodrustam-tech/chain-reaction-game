@@ -22,14 +22,14 @@ export function createStorage(getBackend = () => globalThis.localStorage) {
     // true, если данные переживут перезагрузку страницы
     get persistent() { return backend !== null; },
 
+    // Память — источник правды для всего, что игра записала в этой сессии: если запись
+    // в хранилище не удалась (квота), get всё равно вернёт последнее значение, а не старое.
     get(key) {
+      if (memory.has(key)) return memory.get(key);
       if (backend) {
-        try {
-          const v = backend.getItem(key);
-          if (v !== null) return v;
-        } catch { /* хранилище отвалилось на ходу — читаем из памяти */ }
+        try { return backend.getItem(key); } catch { /* хранилище отвалилось на ходу */ }
       }
-      return memory.has(key) ? memory.get(key) : null;
+      return null;
     },
 
     set(key, value) {
@@ -45,7 +45,7 @@ export function createStorage(getBackend = () => globalThis.localStorage) {
     },
 
     remove(key) {
-      memory.delete(key);
+      memory.set(key, null); // удалённый ключ не «воскреснет», даже если removeItem не сработает
       if (!backend) return;
       try { backend.removeItem(key); } catch { /* ignore */ }
     },

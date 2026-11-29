@@ -29,11 +29,13 @@ export function findOverlaps(level, parts, sim = createSim(level, parts)) {
 
 // Укладывается ли набор деталей в инвентарь и зоны уровня
 export function checkInventory(level, parts) {
-  const used = {};
+  const used = Object.create(null);
   for (const p of parts) {
-    if (!PARTS[p.type]) return false;
+    // Object.hasOwn: тип вроде '__proto__' или 'toString' не должен обходить лимит инвентаря
+    if (!p || !Object.hasOwn(PARTS, p.type)) return false;
     used[p.type] = (used[p.type] || 0) + 1;
-    if (used[p.type] > (level.inventory[p.type] || 0)) return false;
+    const limit = Object.hasOwn(level.inventory, p.type) ? level.inventory[p.type] : 0;
+    if (used[p.type] > limit) return false;
   }
   return true;
 }
