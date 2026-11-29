@@ -810,6 +810,23 @@ window.addEventListener('keydown', (e) => {
   }
   if (state.mode !== 'build') return;
   if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'я')) { e.preventDefault(); undo(); return; }
+  // Без мыши: [ и ] выбирают деталь, Shift+стрелки двигают её (WCAG 2.1.1)
+  if (e.key === '[' || e.key === ']' || e.key === 'х' || e.key === 'ъ') {
+    const n = state.parts.length;
+    if (n) { state.selected = ((state.selected < 0 ? -1 : state.selected) + (e.key === '[' || e.key === 'х' ? n - 1 : 1)) % n; sfx.pick(); updateUI(); }
+    return;
+  }
+  if (e.shiftKey && e.key.startsWith('Arrow') && state.parts[state.selected]) {
+    e.preventDefault();
+    const p = state.parts[state.selected];
+    const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+    const c = clampWorld(p.x + d[0] * SNAP_POS * 2, p.y + d[1] * SNAP_POS * 2);
+    if (!inZones(level(), c.x, c.y)) { sfx.denied(); return; }
+    state.pushUndo();
+    p.x = c.x; p.y = c.y;
+    rebuild();
+    return;
+  }
   if (e.key === 'q' || e.key === 'й' || e.key === 'ArrowLeft') rotateSelected(-SNAP_ANGLE);
   if (e.key === 'e' || e.key === 'у' || e.key === 'ArrowRight') rotateSelected(SNAP_ANGLE);
   if (e.key === 'Delete' || e.key === 'Backspace') deleteSelected();

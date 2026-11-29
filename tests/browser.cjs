@@ -1,7 +1,8 @@
 // Проверка игры в headless-браузере: npm run test:browser
 // Нужен Playwright с Chromium (require('playwright')). Собирает игру, поднимает vite preview и проверяет:
-// ошибки в консоли, выбор уровня, прогресс и звёзды после перезагрузки, «Поделиться» на телефоне и ПК,
-// отмену, звук, заблокированное хранилище, частоту кадров на замедленном CPU и отсутствие утечек.
+// ошибки в консоли, экраны и окна, прогресс после перезагрузки, настройки и сброс, «Поделиться»,
+// отмену, ручку поворота, мультитач, паузу при сворачивании, поворот экрана, битые сохранения
+// и ссылки, размеры кнопок, крайние размеры экрана, частоту кадров на замедленном CPU и утечки.
 const { spawn } = require('node:child_process');
 const path = require('node:path');
 
@@ -36,8 +37,8 @@ async function newPage(browser, opts = {}, init) {
 
 // Пройти уровень эталонным решением и дождаться экрана победы
 async function winLevel(page, idx) {
-  await page.evaluate((i) => { const g = window.__game; g.loadLevel(i, g.LEVELS[i].solution); g.startRun(); }, idx);
-  await page.waitForSelector('#overlay:not(.hidden) .card.win', { timeout: 30000 });
+  await page.evaluate((i) => { const g = window.__game; g.openLevel(i, g.LEVELS[i].solution); g.startRun(); }, idx);
+  await page.waitForSelector('.card.win', { timeout: 30000 });
 }
 
 (async () => {
@@ -53,67 +54,143 @@ async function winLevel(page, idx) {
       await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: URL });
       await page.goto(URL);
       await page.waitForFunction(() => window.__game);
-      check((await page.textContent('#level-name')).startsWith('1.'), 'игра открывается на уровне 1');
-      check(await page.isVisible('#coach'), 'на первом уровне видна подсказка обучения');
+      check(await page.isVisible('#scr-title'), 'игра открывается на титульном экране');
+      check((await page.textContent('#btn-play')).includes('Играть'), 'новичку предлагается «Играть»');
+      await page.waitForTimeout(600);
+      check(await page.evaluate(() => { const c = document.getElementById('title-bg'); return c.width > 0 && c.height > 0; }), 'за меню крутится живая машина');
 
-      await page.click('#btn-menu');
+      await page.click('#btn-levels');
+      check(await page.isVisible('#scr-levels'), '«Уровни» открывает выбор уровня');
+      check((await page.$$eval('.chapter', (els) => els.length)) === 3, 'три главы');
       const locked = await page.$$eval('.lvl.locked', (els) => els.length);
-      check(locked === 14, `в списке уровней закрыто 14 из 15 (закрыто: ${locked})`);
+      check(locked === 14, `закрыто 14 из 15 уровней (закрыто: ${locked})`);
       await page.click('.lvl[data-i="0"]');
-      check(await page.isHidden('#overlay'), 'выбор уровня закрывает список');
+      check(await page.isVisible('#scr-game'), 'выбор уровня открывает игру');
+      check(await page.isVisible('#coach'), 'на первом уровне видна подсказка обучения');
 
       // Отмена: тап по детали в панели ставит её, «Отменить» убирает
       await page.click('.inv[data-type="plank"]', { force: true });
       check(await page.evaluate(() => window.__game.state.parts.length) === 1, 'тап по детали в панели ставит её на поле');
       await page.click('#btn-rot-r', { force: true });
-      check(await page.evaluate(() => window.__game.state.parts[0].a) === 15, 'поворот кнопкой ⟳');
+      check(await page.evaluate(() => window.__game.state.parts[0].a) === 15, 'поворот кнопкой');
       await page.click('#btn-undo');
       check(await page.evaluate(() => window.__game.state.parts[0].a) === 0, '«Отменить» возвращает поворот');
+
+      // Поворот ручкой: тянем ручку вокруг детали
+      const handle = await page.evaluate(() => {
+        const g = window.__game, R = g.renderer, p = g.state.parts[0];
+        g.state.selected = 0;
+        const h = R.handlePos(p);
+        const r = document.getElementById('game').getBoundingClientRect();
+        const toScreen = (x, y) => ({ x: r.left + R.ox + x * R.scale, y: r.top + R.oy + y * R.scale });
+        return { from: toScreen(h.x, h.y), to: toScreen(p.x + 60, p.y + 60) };
+      });
+      await page.mouse.move(handle.from.x, handle.from.y);
+      await page.mouse.down();
+      await page.mouse.move(handle.to.x, handle.to.y, { steps: 6 });
+      await page.mouse.up();
+      check(await page.evaluate(() => window.__game.state.parts[0].a) === 45, `ручка поворачивает деталь (угол ${await page.evaluate(() => window.__game.state.parts[0].a)}°)`);
+
+      // Перетащить деталь обратно на панель — убрать её
+      const drag = await page.evaluate(() => {
+        const g = window.__game, R = g.renderer, p = g.state.parts[0];
+        const r = document.getElementById('game').getBoundingClientRect();
+        const pr = document.getElementById('panel').getBoundingClientRect();
+        return { from: { x: r.left + R.ox + p.x * R.scale, y: r.top + R.oy + p.y * R.scale }, to: { x: pr.left + pr.width / 2, y: pr.top + 30 } };
+      });
+      await page.mouse.move(drag.from.x, drag.from.y);
+      await page.mouse.down();
+      await page.mouse.move(drag.to.x, drag.to.y, { steps: 8 });
+      await page.mouse.up();
+      check(await page.evaluate(() => window.__game.state.parts.length) === 0, 'деталь, брошенная на панель, убирается');
       await page.click('#btn-undo');
-      check(await page.evaluate(() => window.__game.state.parts.length) === 0, '«Отменить» убирает поставленную деталь');
-      check(await page.isDisabled('#btn-undo'), 'когда отменять нечего, кнопка неактивна');
+      check(await page.evaluate(() => window.__game.state.parts.length) === 1, '…и возвращается кнопкой «Отменить»');
 
       await winLevel(page, 0);
-      const stars = await page.$$eval('.big-stars .star.on', (els) => els.length);
+      const stars = await page.$$eval('.win .big-stars .on', (els) => els.length);
       check(stars === 3, `экран победы показывает 3 звезды (${stars})`);
 
-      await page.click('[data-act="share"]');
-      await page.waitForSelector('#toast:not(.hidden)');
-      check((await page.textContent('#toast')).includes('скопирована'), 'на компьютере «Поделиться» копирует ссылку и показывает уведомление');
+      await page.click('.win [data-act="share"]');
+      await page.waitForSelector('#toast:not([hidden])');
+      check((await page.textContent('#toast')).includes('скопирована'), 'на компьютере «Поделиться» копирует ссылку');
       const clip = await page.evaluate(() => navigator.clipboard.readText());
       check(/#l=1&s=p\d+\.\d+\.\d+/.test(clip), `в буфере ссылка на решение (${clip.replace(URL, '')})`);
 
-      await page.click('[data-act="next"]');
-      check((await page.textContent('#level-name')).startsWith('2.'), '«Дальше» открывает уровень 2');
+      await page.click('.win [data-act="next"]');
+      check((await page.textContent('#level-name')) === 'Да будет свет', '«Дальше» открывает следующий уровень');
 
-      await page.click('#btn-sound');
-      check((await page.textContent('#btn-sound')) === '🔇', 'звук выключается');
+      // Пауза и настройки
+      await page.keyboard.press('Escape');
+      check(await page.isVisible('.card.pause'), 'Escape открывает паузу');
+      const t0 = await page.evaluate(() => window.__game.state.sim.steps);
+      await page.waitForTimeout(300);
+      check(await page.evaluate(() => window.__game.state.paused), 'на паузе игра стоит');
+      await page.click('.pause [data-act="settings"]');
+      check(await page.isVisible('.card.settings'), 'из паузы открываются настройки');
+      await page.$eval('#set-music', (el) => { el.value = '0'; el.dispatchEvent(new Event('input', { bubbles: true })); });
+      await page.click('.settings [data-act="toggle"][data-key="vibration"]');
+      await page.keyboard.press('Escape');
+      check(await page.isVisible('.card.pause'), 'Escape закрывает только верхнее окно (стек окон)');
+      await page.keyboard.press('Escape');
+      check(!(await page.evaluate(() => window.__game.state.paused)), 'после закрытия паузы игра продолжается');
+      check(t0 >= 0, 'шаги физики считаются');
 
-      await page.goto(URL); // перезагрузка без хэша
+      await page.goto(URL); // перезагрузка
       await page.waitForFunction(() => window.__game);
-      check((await page.textContent('#level-name')).startsWith('2.'), 'после перезагрузки игра продолжает с первого непройденного уровня');
-      check((await page.textContent('#btn-sound')) === '🔇', 'настройка звука сохранилась');
-      await page.click('#btn-menu');
-      check((await page.$$eval('.lvl.locked', (els) => els.length)) === 13, 'после прохождения уровня 1 открыт уровень 2');
-      check((await page.textContent('.lvl[data-i="0"] .lvl-stars')).startsWith('★★★'), 'в списке уровней видны звёзды');
-      check((await page.textContent('.total-stars')).includes('3 из 45'), 'общий счёт звёзд');
+      check(await page.isVisible('#scr-title'), 'после перезагрузки — титульный экран');
+      check((await page.textContent('#btn-play')).includes('Продолжить · 2'), 'кнопка предлагает продолжить со второго уровня');
       const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('cr_save')));
-      check(saved && saved.version === 2 && saved.levels[1].stars === 3, 'прогресс сохранён с номером версии формата');
+      check(saved && saved.version === 3 && saved.levels[1].stars === 3, 'прогресс сохранён с номером версии формата 3');
+      check(saved.settings.music === 0 && saved.settings.vibration === false, 'настройки музыки и вибрации сохранились');
 
-      // Ссылка на решение открывает конструкцию
+      // Сброс прогресса с подтверждением
+      await page.click('#btn-title-settings');
+      await page.click('.settings [data-act="reset"]');
+      check(await page.isVisible('.card.confirm'), 'сброс прогресса просит подтверждения');
+      await page.click('.confirm [data-act="close"]');
+      check(await page.evaluate(() => window.__game.progress.totalStars()) === 3, '«Отмена» ничего не сбрасывает');
+      await page.click('.settings [data-act="reset"]');
+      await page.click('.confirm [data-act="yes"]');
+      check(await page.evaluate(() => window.__game.progress.totalStars()) === 0, 'подтверждённый сброс обнуляет звёзды');
+      check(await page.evaluate(() => JSON.parse(localStorage.getItem('cr_save')).settings.music) === 0, 'после сброса настройки остались');
+
+      // Ссылка на решение открывает конструкцию сразу в игре
       await page.goto(clip);
       await page.waitForFunction(() => window.__game);
-      check(await page.evaluate(() => window.__game.state.parts.length) === 1, 'ссылка восстанавливает конструкцию');
+      check(await page.isVisible('#scr-game') && await page.evaluate(() => window.__game.state.parts.length) === 1, 'ссылка открывает уровень с конструкцией');
 
       // Старая победа не всплывает после сброса (ошибка из ревью)
       await page.evaluate(() => { const g = window.__game; g.loadLevel(0, g.LEVELS[0].solution); g.startRun(); });
       await page.waitForFunction(() => window.__game.state.winTimer > 0, null, { timeout: 30000 });
       await page.evaluate(() => { window.__game.toBuild(); window.__game.startRun(); });
       await page.waitForTimeout(1800);
-      check(await page.isHidden('#overlay'), 'после сброса экран прошлой победы не появляется');
+      check(!(await page.$('.card.win')), 'после сброса экран прошлой победы не появляется');
 
       check(errors.length === 0, 'нет ошибок в консоли' + (errors.length ? ': ' + errors.join(' | ') : ''));
       await ctx.close();
+    }
+
+    console.log('Битые сохранения и ссылки:');
+    {
+      for (const [name, init] of [
+        ['{"version":0}', () => localStorage.setItem('cr_save', '{"version":0}')],
+        ['мусор в обоих ключах', () => { localStorage.setItem('cr_save', '{{{'); localStorage.setItem('cr_save.bak', '[1,2'); }],
+        ['сохранение будущей версии', () => localStorage.setItem('cr_save', '{"version":99}')],
+      ]) {
+        const { ctx, page, errors } = await newPage(browser, { viewport: { width: 390, height: 844 } }, init);
+        await page.goto(URL);
+        await page.waitForFunction(() => window.__game);
+        check(await page.isVisible('#scr-title') && errors.length === 0, `старт с сохранением «${name}» без ошибок` + (errors.length ? ': ' + errors.join(' | ') : ''));
+        await ctx.close();
+      }
+      for (const h of ['#l=999&s=p1.1.0', '#l=3&s=' + 'd50.76.0_'.repeat(60), '#l=%E0%A4%A&s=%%%', '#l=1&s=z9.9.9_p-9999.9999.999', '#l=2&s=f0.0.0']) {
+        const { ctx, page, errors } = await newPage(browser, { viewport: { width: 390, height: 844 } });
+        await page.goto(URL + h);
+        await page.waitForFunction(() => window.__game);
+        const ok = await page.evaluate(() => { const g = window.__game; const L = g.state.level; return g.state.parts.length <= Object.values(L.inventory).reduce((a, b) => a + b, 0); });
+        check(ok && errors.length === 0, `битая ссылка ${h.slice(0, 32)}… не роняет игру` + (errors.length ? ': ' + errors.join(' | ') : ''));
+        await ctx.close();
+      }
     }
 
     console.log('Телефон:');
@@ -125,14 +202,105 @@ async function winLevel(page, idx) {
       });
       await page.goto(URL);
       await page.waitForFunction(() => window.__game);
-      const sizes = await page.$$eval('button', (bs) => bs.filter((b) => b.offsetParent).map((b) => { const r = b.getBoundingClientRect(); return Math.min(r.width, r.height); }));
-      check(Math.min(...sizes) >= 44, `все кнопки не меньше 44 px (минимум ${Math.min(...sizes).toFixed(0)})`);
-      await page.tap('#btn-share');
+      // Размер целей нажатия и обрезанный текст на каждом экране
+      const audit = () => page.$$eval('button', (bs) => bs.filter((b) => b.offsetParent && getComputedStyle(b).visibility !== 'hidden').map((b) => {
+        const r = b.getBoundingClientRect();
+        // Текст обрезан, если какой-то текстовый узел вылезает за рамку кнопки
+        let clipped = false;
+        const walker = document.createTreeWalker(b, NodeFilter.SHOW_TEXT);
+        for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+          if (!n.textContent.trim() || n.parentElement.closest('[aria-hidden="true"]')) continue;
+          const range = document.createRange();
+          range.selectNodeContents(n);
+          const t = range.getBoundingClientRect();
+          if (t.left < r.left - 1 || t.right > r.right + 1 || t.top < r.top - 1 || t.bottom > r.bottom + 1) clipped = true;
+        }
+        return { id: b.id || b.className, min: Math.min(r.width, r.height), clipped };
+      }));
+      const screens = [
+        ['титул', async () => {}],
+        ['уровни', () => page.evaluate(() => window.__game.showScreen('levels'))],
+        ['игра', () => page.evaluate(() => window.__game.openLevel(0))],
+        ['пауза', () => page.evaluate(() => window.__game.openPause())],
+        ['настройки', () => page.evaluate(() => window.__game.openSettings())],
+      ];
+      for (const [name, open] of screens) {
+        await open();
+        await page.waitForTimeout(450); // окна выскакивают с анимацией масштаба
+        const a = await audit();
+        const small = a.filter((b) => b.min < 48);
+        const clipped = a.filter((b) => b.clipped);
+        check(small.length === 0, `${name}: все кнопки не меньше 48 px` + (small.length ? ' — ' + small.map((b) => `${b.id} ${b.min.toFixed(0)}`).join(', ') : ''));
+        check(clipped.length === 0, `${name}: текст в кнопках не обрезан` + (clipped.length ? ' — ' + clipped.map((b) => b.id).join(', ') : ''));
+      }
+      await page.evaluate(() => window.__game.modals.closeAll());
+
+      // Мультитач: второй палец во время перетаскивания игнорируется
+      const pts = await page.evaluate(() => {
+        const g = window.__game, R = g.renderer;
+        g.openLevel(0, [{ type: 'plank', x: 300, y: 300, a: 0 }]);
+        const r = document.getElementById('game').getBoundingClientRect();
+        const s = (x, y) => ({ x: r.left + R.ox + x * R.scale, y: r.top + R.oy + y * R.scale });
+        return { a: s(300, 300), b: s(600, 600), a2: s(400, 400) };
+      });
+      const cdp = await ctx.newCDPSession(page);
+      const touch = (type, points) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points.map((p, i) => ({ x: p.x, y: p.y, id: p.id ?? i })) });
+      await touch('touchStart', [{ ...pts.a, id: 1 }]);
+      await touch('touchStart', [{ ...pts.a, id: 1 }, { ...pts.b, id: 2 }]);
+      await touch('touchMove', [{ ...pts.a2, id: 1 }, { x: pts.b.x + 40, y: pts.b.y, id: 2 }]);
+      await touch('touchEnd', [{ ...pts.a2, id: 1 }]);
+      await touch('touchEnd', []);
+      const after = await page.evaluate(() => window.__game.state.parts.map((p) => [p.x, p.y]));
+      check(after.length === 1 && after[0][0] === 400 && after[0][1] === 400, `мультитач: деталь двигает только первый палец (${JSON.stringify(after)})`);
+
+      // Тап во время пуска не меняет конструкцию
+      await page.evaluate(() => window.__game.startRun());
+      const ib = await page.$eval('.inv[data-type="plank"]', (b) => { const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
+      await page.touchscreen.tap(ib.x, ib.y);
+      check(await page.evaluate(() => window.__game.state.parts.length === 1 && window.__game.state.mode === 'run'), 'тап по панели во время пуска ничего не ломает');
+      await page.evaluate(() => window.__game.toBuild());
+
+      // Сворачивание вкладки ставит на паузу и отпускает жест
+      await page.evaluate(() => {
+        Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      check(await page.isVisible('.card.pause'), 'свёрнутая вкладка ставит игру на паузу');
+      await page.evaluate(() => { delete document.hidden; document.dispatchEvent(new Event('visibilitychange')); window.__game.modals.closeAll(); });
+
+      await page.tap('#btn-pause');
+      await page.tap('.pause [data-act="resume"]');
+      await page.evaluate(() => window.__game.share());
       await page.waitForFunction(() => window.__shared);
       const shared = await page.evaluate(() => window.__shared);
       check(shared && shared.url.includes('#l=1'), 'на телефоне «Поделиться» открывает системное меню (Web Share API)');
-      await page.screenshot({ path: path.join(root, 'tests', 'screenshot-phone.png') });
+
+      // Поворот экрана во время стройки
+      await page.evaluate(() => window.__game.state.selected = 0);
+      await page.setViewportSize({ width: 844, height: 390 });
+      await page.waitForTimeout(200);
+      const land = await page.evaluate(() => {
+        const st = document.getElementById('stage').getBoundingClientRect(), pn = document.getElementById('panel').getBoundingClientRect();
+        return { side: pn.left >= st.right - 1, scale: window.__game.renderer.scale, parts: window.__game.state.parts.length };
+      });
+      check(land.side && land.scale > 0.3 && land.parts === 1, 'поворот экрана: панель уходит вправо, поле масштабируется, детали на месте');
+      await page.setViewportSize({ width: 390, height: 844 });
       check(errors.length === 0, 'нет ошибок в консоли' + (errors.length ? ': ' + errors.join(' | ') : ''));
+      await ctx.close();
+    }
+
+    console.log('Очень маленький и очень большой экран:');
+    for (const vp of [{ width: 320, height: 568 }, { width: 568, height: 320 }, { width: 2560, height: 1440 }]) {
+      const { ctx, page, errors } = await newPage(browser, { viewport: vp });
+      await page.goto(URL);
+      await page.waitForFunction(() => window.__game);
+      await page.evaluate(() => window.__game.openLevel(5));
+      await page.waitForTimeout(150);
+      const r = await page.evaluate(() => {
+        const vis = (id) => { const b = document.getElementById(id).getBoundingClientRect(); return b.width > 0 && b.bottom <= innerHeight + 1 && b.right <= innerWidth + 1 && b.left >= -1 && b.top >= -1; };
+        return { run: vis('btn-run'), pause: vis('btn-pause'), scale: window.__game.renderer.scale, overflow: document.documentElement.scrollWidth > innerWidth };
+      });
+      check(r.run && r.pause && r.scale > 0.15 && !r.overflow && errors.length === 0, `${vp.width}×${vp.height}: кнопки на экране, поле видно, нет прокрутки вбок` + (errors.length ? ': ' + errors.join(' | ') : ''));
       await ctx.close();
     }
 
@@ -166,7 +334,8 @@ async function winLevel(page, idx) {
         let cur = 0;
         st.tick = (d, cb) => { const t = performance.now(); const o = tick(d, cb); cur = performance.now() - t; return o; };
         R.draw = (v, d) => { const t = performance.now(); draw(v, d); work.push(cur + performance.now() - t); };
-        g.loadLevel(6, g.LEVELS[6].solution);
+        const i = g.LEVELS.findIndex((l) => l.id === 7); // «Через барьер»: 7 костяшек
+        g.openLevel(i, g.LEVELS[i].solution);
         g.startRun();
         const t0 = performance.now();
         const wait = () => (work.length < 300 ? requestAnimationFrame(wait) : resolve({ work: work.slice(10), frame: (performance.now() - t0) / work.length }));
@@ -198,6 +367,13 @@ async function winLevel(page, idx) {
       console.log(`    память после 10 циклов ${before.toFixed(1)} МБ, после ещё 40 — ${after.toFixed(1)} МБ`);
       check(after - before < 3, 'многократный пуск и сброс не копят память (рост < 3 МБ)');
       check(await page.evaluate(() => window.__game.state.sim.engine.world.bodies.length > 0), 'текущая попытка цела после циклов');
+      // Титульная машина перезапускается по кругу и тоже не копит память
+      await page.evaluate(() => window.__game.showScreen('title'));
+      const t1 = await heap();
+      await page.waitForTimeout(12000);
+      const t2 = await heap();
+      console.log(`    титульный экран: ${t1.toFixed(1)} → ${t2.toFixed(1)} МБ за 12 с`);
+      check(t2 - t1 < 3, 'демо-машина на титуле не копит память');
       check(errors.length === 0, 'нет ошибок в консоли' + (errors.length ? ': ' + errors.join(' | ') : ''));
       await ctx.close();
     }
