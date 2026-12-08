@@ -328,7 +328,12 @@ function showFail() {
   state.fails++;
   const soft = state.fails >= 1; // подсказку и «Показать место» даём уже после первой неудачи
   const canGhost = state.ghostCount < level().solution.length;
-  showSheet(`<h3 id="sheet-title">Почти! Цепочка остановилась</h3>
+  // Насколько близко «герой» подошёл к цели: близкий промах мотивирует попробовать ещё раз
+  const miss = state.sim ? state.sim.closest : Infinity;
+  const near = miss < 90;
+  const title = near ? 'Почти! Совсем чуть-чуть' : 'Цепочка остановилась';
+  const close = near ? `<p class="near">До цели не хватило ${missLabel(miss)}.</p>` : '';
+  showSheet(`<h3 id="sheet-title">${title}</h3>${close}
     <p>${soft ? esc(level().hint) : 'Поправь детали и запусти ещё раз.'}</p>
     <div class="row">
       <button class="btn btn-go" data-act="fix">${icon('reset')}Поправить</button>
@@ -337,6 +342,25 @@ function showFail() {
     if (act === 'fix') toBuild();
     if (act === 'ghost') { toBuild(); revealGhost(); }
   });
+}
+
+// Промах в понятных словах: мир 800 единиц, считаем 10 единиц за «сантиметр»
+function missLabel(d) {
+  const cm = Math.max(1, Math.round(d / 10));
+  return cm <= 2 ? 'пары сантиметров' : `${cm} ${plural(cm, 'сантиметра', 'сантиметров', 'сантиметров')}`;
+}
+
+// Анонс следующего уровня на экране победы: новая деталь или просто название
+function nextTeaser(nextIdx) {
+  const next = LEVELS[nextIdx];
+  if (!next) return '';
+  const seen = new Set();
+  for (let i = 0; i < nextIdx; i++) for (const t of Object.keys(LEVELS[i].inventory)) seen.add(t);
+  const fresh = Object.keys(next.inventory).find((t) => !seen.has(t));
+  if (fresh) {
+    return `<div class="teaser"><span class="teaser-tag">Дальше</span>Новая деталь — <b>${esc(PARTS[fresh].name)}</b></div>`;
+  }
+  return `<div class="teaser"><span class="teaser-tag">Дальше</span>«${esc(next.name)}»</div>`;
 }
 
 function showHint() {
@@ -486,6 +510,7 @@ function showWin() {
       <div class="fact"><b>${used}</b>${plural(used, 'деталь', 'детали', 'деталей')}</div>
     </div>
     <p class="muted">${tip}${chapterDone ? `<br>Открыта глава «${esc(chapterOf(LEVELS[nextIdx]).name)}».` : ''}</p>
+    ${lastLevel ? '' : nextTeaser(nextIdx)}
     <div class="stack">
       ${lastLevel ? `<button class="btn btn-go btn-block btn-xl" data-act="levels">${icon('levels')}К уровням</button>`
         : `<button class="btn btn-go btn-block btn-xl" data-act="next">Дальше${icon('next')}</button>`}

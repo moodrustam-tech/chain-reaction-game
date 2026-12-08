@@ -13,6 +13,9 @@ export const STEP_MS = 1000 / 60; // фиксированный шаг физи�
 export const MAX_STEPS = 60 * 20; // 20 секунд на попытку
 const BASKET_HOLD = 30; // сколько шагов шар должен пролежать в корзине
 const REST_STEPS = 90; // если всё замерло столько шагов — попытка закончилась
+// Зона провала уровня (level.failZones): шар, пролежавший в ней столько шагов, уже не дойдёт до цели —
+// сообщаем о неудаче сразу, а не ждём, пока он докатится и замрёт
+const FAIL_ZONE_STEPS = 20;
 
 const DEG = Math.PI / 180;
 // Потолок скорости (единиц мира за шаг) против туннелирования: тело не должно за один шаг
@@ -151,6 +154,8 @@ export function createSim(level, parts) {
     won: false,
     winStep: -1,
     restSteps: 0,
+    zoneSteps: 0,
+    closest: Infinity, // ближайший подход «героя» к цели (для «Почти!»)
     events: [], // события текущего шага для звука и эффектов
     pendingBounces: [],
   };
@@ -260,11 +265,48 @@ function stepSim(sim, springs, fans) {
   let moving = fans.length > 0 && sim.dynamics.some((b) => b.speed > 0.01);
   if (!moving) moving = sim.dynamics.some((b) => b.speed > 0.08 || Math.abs(b.angularSpeed) > 0.005);
   sim.restSteps = moving ? 0 : sim.restSteps + 1;
+
+  trackFailZones(sim);
+  trackClosest(sim);
+}
+
+// Шары: и объекты уровня, и шары игрока
+function balls(sim) { return sim.dynamics.filter((b) => b.plugin.kind === 'ball'); }
+
+function trackFailZones(sim) {
+  const zones = sim.level.failZones;
+  if (!zones || !zones.length || sim.won) return;
+  const inZone = balls(sim).some((b) => zones.some((z) => b.position.x >= z.x0 && b.position.x <= z.x1 && b.position.y >= z.y0 && b.position.y <= z.y1));
+  sim.zoneSteps = inZone ? sim.zoneSteps + 1 : 0;
+}
+
+// Точка цели, к которой мерим расстояние
+export function goalPoint(goal) {
+  if (goal.type === 'basket') return { x: goal.x, y: goal.y - goal.h / 2 };
+  if (goal.type === 'cat') return { x: goal.x, y: goal.y - 22 };
+  return { x: goal.x, y: goal.y - 6 };
+}
+
+const MOVED = 15; // px: смещение, после которого тело считается вовлечённым в цепочку
+
+function trackClosest(sim) {
+  const gp = goalPoint(sim.goal);
+  const who = sim.goal.type === 'basket' ? (sim.target ? [sim.target] : []) : sim.dynamics;
+  for (const b of who) {
+    // Считаем только тела, которые реально сдвинулись: домино, стоящее у кнопки с самого начала,
+    // не должно превращать любой провал в «почти получилось»
+    const s = (b.plugin.start ??= { x: b.position.x, y: b.position.y });
+    if (Math.hypot(b.position.x - s.x, b.position.y - s.y) < MOVED) continue;
+    // расстояние от края тела, а не от центра: «не долетел 10 px» честнее
+    const r = b.circleRadius || 0;
+    const d = Math.max(0, Math.hypot(b.position.x - gp.x, b.position.y - gp.y) - r);
+    if (d < sim.closest) sim.closest = d;
+  }
 }
 
 // Попытка закончилась без победы?
 export function simFailed(sim) {
-  return !sim.won && (sim.steps >= MAX_STEPS || sim.restSteps >= REST_STEPS);
+  return !sim.won && (sim.steps >= MAX_STEPS || sim.restSteps >= REST_STEPS || sim.zoneSteps >= FAIL_ZONE_STEPS);
 }
 
 // Прогнать уровень до конца (для проверок и поиска решений)

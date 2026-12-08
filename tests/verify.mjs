@@ -85,6 +85,27 @@ console.log('Обучение (уровень 1):');
   check(total > 0 && ok === total, `следуя подсказкам, уровень проходится всегда (${ok}/${total} позиций)`);
 }
 
+console.log('Быстрая неудача и «Почти!»:');
+{
+  // Эталонное решение никогда не заходит в зону провала, иначе игрок получил бы ложное «не вышло»
+  for (const level of LEVELS.filter((l) => l.failZones)) {
+    const sim = createSim(level, level.solution);
+    let maxZone = 0;
+    while (!sim.won && sim.steps < 1200) { sim.step(); maxZone = Math.max(maxZone, sim.zoneSteps); }
+    check(sim.won && maxZone === 0, `уровень ${level.id}: эталон не задевает зону провала`);
+  }
+  // На первых двух уровнях пустой пуск признаётся неудачей быстро
+  for (const level of LEVELS.slice(0, 2)) {
+    const sim = runToEnd(level, []);
+    check(!sim.won && sim.steps <= 60 * 5, `уровень ${level.id}: неудача без деталей за ${(sim.steps / 60).toFixed(1)} с (≤ 5 с)`);
+  }
+  // Ближайший подход к цели считается и уменьшается, когда решение ближе к правильному
+  const l1 = LEVELS[0];
+  const miss = runToEnd(l1, []).closest;
+  check(Number.isFinite(miss) && miss > 0, `уровень 1: промах без деталей измерен (${Math.round(miss)})`);
+  check(runToEnd(l1, l1.solution).closest < miss, 'уровень 1: эталон подходит к цели ближе, чем пустой пуск');
+}
+
 console.log('Кодирование:');
 check(decodeParts('мусор_x1.2.3_p10.20').length === 0, 'битая строка не ломает разбор');
 check(parseHash('#foo') === null, 'хэш без уровня игнорируется');
