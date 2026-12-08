@@ -277,7 +277,8 @@ async function winLevel(page, idx) {
         Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
         document.dispatchEvent(new Event('visibilitychange'));
       });
-      await touch('touchEnd', []);
+      // Свёрнутая вкладка прерывает касание: браузер шлёт touchcancel, а не touchend
+      await touch('touchCancel', []);
       const back = await page.evaluate(() => ({ parts: window.__game.state.parts.map((p) => [p.x, p.y]), undo: window.__game.state.undoStack.length, drag: window.__game.state.drag }));
       check(mid[0][0] !== 400 && back.parts.length === 1 && back.parts[0][0] === 400 && back.parts[0][1] === 400 && back.undo === undoBefore && !back.drag,
         `пауза во время перетаскивания возвращает деталь на место (${JSON.stringify({ mid, back })})`);
