@@ -13,6 +13,15 @@ export const STEP_MS = 1000 / 60; // фиксированный шаг физи�
 export const MAX_STEPS = 60 * 20; // 20 секунд на попытку
 const BASKET_HOLD = 30; // сколько шагов шар должен пролежать в корзине
 const REST_STEPS = 90; // если всё замерло столько шагов — попытка закончилась
+// Замершим считается и дрожащее тело: шар, прижатый вентилятором к полке, всё время чуть-чуть
+// шевелится, но за REST_STEPS шагов не уходит дальше STILL_PX от прежней точки
+const STILL_PX = 3;
+const STILL_RAD = 0.05;
+// Вентилятор может бесконечно гонять шар туда-сюда по одной горке. С вентилятором попытка
+// заканчивается и тогда, когда NOVEL_STEPS шагов ни одно тело не заглядывало в новую клетку
+// NOVEL_CELL × NOVEL_CELL. Без вентилятора движение затухает само, и правило не нужно
+const NOVEL_CELL = 20;
+const NOVEL_STEPS = 180;
 // Зона провала уровня (level.failZones): шар, пролежавший в ней столько шагов, уже не дойдёт до цели —
 // сообщаем о неудаче сразу, а не ждём, пока он докатится и замрёт
 const FAIL_ZONE_STEPS = 20;
@@ -154,6 +163,9 @@ export function createSim(level, parts) {
     won: false,
     winStep: -1,
     restSteps: 0,
+    stillSteps: 0,
+    novelSteps: 0,
+    seenCells: new Set(),
     zoneSteps: 0,
     closest: Infinity, // ближайший подход «героя» к цели (для «Почти!»)
     events: [], // события текущего шага для звука и эффектов
@@ -265,6 +277,8 @@ function stepSim(sim, springs, fans) {
   let moving = fans.length > 0 && sim.dynamics.some((b) => b.speed > 0.01);
   if (!moving) moving = sim.dynamics.some((b) => b.speed > 0.08 || Math.abs(b.angularSpeed) > 0.005);
   sim.restSteps = moving ? 0 : sim.restSteps + 1;
+  trackStill(sim);
+  if (fans.length) trackNovelty(sim);
 
   trackFailZones(sim);
   trackClosest(sim);
@@ -272,6 +286,28 @@ function stepSim(sim, springs, fans) {
 
 // Шары: и объекты уровня, и шары игрока
 function balls(sim) { return sim.dynamics.filter((b) => b.plugin.kind === 'ball'); }
+
+// Сдвинулось ли хоть одно тело дальше порога от точки, где оно было, когда отсчёт начался заново
+function trackStill(sim) {
+  let shifted = false;
+  for (const b of sim.dynamics) {
+    const a = b.plugin.anchor;
+    if (!a || Math.hypot(b.position.x - a.x, b.position.y - a.y) > STILL_PX || Math.abs(b.angle - a.a) > STILL_RAD) { shifted = true; break; }
+  }
+  if (shifted) {
+    for (const b of sim.dynamics) b.plugin.anchor = { x: b.position.x, y: b.position.y, a: b.angle };
+    sim.stillSteps = 0;
+  } else sim.stillSteps++;
+}
+
+function trackNovelty(sim) {
+  let fresh = false;
+  sim.dynamics.forEach((b, i) => {
+    const key = `${i}:${Math.floor(b.position.x / NOVEL_CELL)}:${Math.floor(b.position.y / NOVEL_CELL)}`;
+    if (!sim.seenCells.has(key)) { sim.seenCells.add(key); fresh = true; }
+  });
+  sim.novelSteps = fresh ? 0 : sim.novelSteps + 1;
+}
 
 function trackFailZones(sim) {
   const zones = sim.level.failZones;
@@ -306,7 +342,7 @@ function trackClosest(sim) {
 
 // Попытка закончилась без победы?
 export function simFailed(sim) {
-  return !sim.won && (sim.steps >= MAX_STEPS || sim.restSteps >= REST_STEPS || sim.zoneSteps >= FAIL_ZONE_STEPS);
+  return !sim.won && (sim.steps >= MAX_STEPS || sim.restSteps >= REST_STEPS || sim.stillSteps >= REST_STEPS || sim.novelSteps >= NOVEL_STEPS || sim.zoneSteps >= FAIL_ZONE_STEPS);
 }
 
 // Прогнать уровень до конца (для проверок и поиска решений)

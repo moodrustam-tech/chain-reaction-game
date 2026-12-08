@@ -86,6 +86,7 @@ export const LEVELS = [
     ],
     objects: [],
     goal: { type: 'cat', x: 636, y: 482 },
+    failZones: [{ x0: 0, y0: 740, x1: 800, y1: 780 }],
     solution: [
       { type: 'domino', x: 555, y: 482, a: 0 },
       { type: 'ball', x: 175, y: 220, a: 0 },
@@ -102,6 +103,7 @@ export const LEVELS = [
     walls: [{ x: 640, y: 600, w: 300, h: 20 }, { x: 470, y: 470, w: 20, h: 280 }],
     objects: [],
     goal: { type: 'button', x: 660, y: 780, w: 110, lamp: { x: 660, y: 690 } },
+    failZones: [{ x0: 0, y0: 740, x1: 220, y1: 780 }],
     solution: [
       { type: 'ball', x: 70, y: 195, a: 0 },
       { type: 'plank', x: 90, y: 480, a: 30 },
@@ -118,6 +120,7 @@ export const LEVELS = [
     walls: [{ x: 650, y: 330, w: 260, h: 20 }, { x: 420, y: 560, w: 30, h: 440 }],
     objects: [],
     goal: { type: 'button', x: 680, y: 320, w: 70, lamp: { x: 680, y: 200 } },
+    failZones: [{ x0: 0, y0: 740, x1: 800, y1: 780 }],
     solution: [
       { type: 'ball', x: 210, y: 170, a: 0 },
       { type: 'spring', x: 210, y: 560, a: 15 },
@@ -134,6 +137,7 @@ export const LEVELS = [
     walls: [{ x: 650, y: 380, w: 300, h: 20 }],
     objects: [{ type: 'ball', x: 150, y: 80, target: true }],
     goal: { type: 'basket', x: 690, y: 370, w: 110, h: 70 },
+    failZones: [{ x0: 0, y0: 740, x1: 800, y1: 780 }],
     solution: [{ type: 'spring', x: 135, y: 515, a: 15 }],
   },
   {
@@ -150,6 +154,7 @@ export const LEVELS = [
     ],
     objects: [{ type: 'ball', x: 700, y: 80 }],
     goal: { type: 'cat', x: 90, y: 290 },
+    failZones: [{ x0: 0, y0: 740, x1: 800, y1: 780 }],
     solution: [{ type: 'spring', x: 720, y: 515, a: -15 }],
   },
   {
@@ -163,6 +168,7 @@ export const LEVELS = [
     walls: [{ x: 140, y: 330, w: 200, h: 20 }, { x: 420, y: 640, w: 30, h: 280 }],
     objects: [{ type: 'ball', x: 720, y: 80, target: true }],
     goal: { type: 'basket', x: 130, y: 320, w: 100, h: 50 },
+    failZones: [{ x0: 0, y0: 740, x1: 800, y1: 780 }],
     solution: [
       { type: 'spring', x: 720, y: 640, a: -45 },
       { type: 'spring', x: 515, y: 595, a: 30 },
@@ -184,6 +190,7 @@ export const LEVELS = [
     ],
     objects: [{ type: 'ball', x: 100, y: 80 }],
     goal: { type: 'cat', x: 680, y: 362 },
+    failZones: [{ x0: 0, y0: 740, x1: 800, y1: 780 }],
     solution: [
       { type: 'domino', x: 590, y: 362, a: 0 },
       { type: 'spring', x: 120, y: 650, a: 15 },
@@ -200,6 +207,7 @@ export const LEVELS = [
     walls: [{ x: 150, y: 460, w: 260, h: 16 }, { x: 590, y: 690, w: 20, h: 180 }],
     objects: [{ type: 'ball', x: 120, y: 434, target: true }],
     goal: { type: 'basket', x: 710, y: 780, w: 110, h: 70 },
+    failZones: [{ x0: 0, y0: 740, x1: 620, y1: 780 }],
     solution: [
       { type: 'fan', x: 50, y: 420, a: 90 },
       { type: 'plank', x: 435, y: 485, a: 0 },
@@ -218,8 +226,10 @@ export const LEVELS = [
       { x: 660, y: 470, w: 240, h: 16 },
       { x: 772, y: 260, w: 16, h: 420 },
     ],
-    objects: [{ type: 'ball', x: 60, y: 360, target: true }],
+    // шар стартует с середины горки: раньше он 4 с катился, прежде чем что-то происходило
+    objects: [{ type: 'ball', x: 170, y: 363, target: true }],
     goal: { type: 'basket', x: 690, y: 460, w: 100, h: 50 },
+    failZones: [{ x0: 0, y0: 740, x1: 800, y1: 780 }],
     solution: [{ type: 'fan', x: 345, y: 445, a: 45 }],
   },
   {
@@ -233,6 +243,7 @@ export const LEVELS = [
     walls: [{ x: 420, y: 600, w: 40, h: 360 }],
     objects: [{ type: 'ball', x: 120, y: 100 }],
     goal: { type: 'button', x: 650, y: 780, w: 70, lamp: { x: 650, y: 560 } },
+    failZones: [{ x0: 0, y0: 740, x1: 500, y1: 780 }],
     solution: [
       { type: 'fan', x: 95, y: 490, a: 45 },
       { type: 'plank', x: 110, y: 420, a: 15 },
@@ -256,6 +267,7 @@ export const LEVELS = [
     ],
     objects: [{ type: 'ball', x: 740, y: 150 }],
     goal: { type: 'cat', x: 80, y: 422 },
+    failZones: [{ x0: 0, y0: 740, x1: 800, y1: 780 }],
     solution: [
       { type: 'domino', x: 160, y: 392, a: 0 },
       { type: 'domino', x: 205, y: 392, a: 0 },
@@ -288,6 +300,7 @@ export const LEVELS = [
     ],
     objects: [{ type: 'ball', x: 100, y: 174 }],
     goal: { type: 'cat', x: 680, y: 362 },
+    failZones: [{ x0: 0, y0: 740, x1: 800, y1: 780 }],
     solution: [
       { type: 'fan', x: 40, y: 150, a: 90 },
       { type: 'spring', x: 200, y: 630, a: 60 },

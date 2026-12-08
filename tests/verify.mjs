@@ -94,8 +94,8 @@ console.log('Быстрая неудача и «Почти!»:');
     while (!sim.won && sim.steps < 1200) { sim.step(); maxZone = Math.max(maxZone, sim.zoneSteps); }
     check(sim.won && maxZone === 0, `уровень ${level.id}: эталон не задевает зону провала`);
   }
-  // На первых двух уровнях пустой пуск признаётся неудачей быстро
-  for (const level of LEVELS.slice(0, 2)) {
+  // На всех уровнях пустой пуск признаётся неудачей быстро, без мёртвого ожидания
+  for (const level of LEVELS) {
     const sim = runToEnd(level, []);
     check(!sim.won && sim.steps <= 60 * 5, `уровень ${level.id}: неудача без деталей за ${(sim.steps / 60).toFixed(1)} с (≤ 5 с)`);
   }
