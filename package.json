@@ -1,0 +1,19 @@
+{
+  "name": "chain-reaction-game",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host",
+    "build": "vite build",
+    "preview": "vite preview --host",
+    "test": "node tests/verify.mjs",
+    "test:browser": "vite build && node tests/browser.cjs"
+  },
+  "dependencies": {
+    "matter-js": "^0.20.0"
+  },
+  "devDependencies": {
+    "vite": "^8.0.0"
+  }
+}
