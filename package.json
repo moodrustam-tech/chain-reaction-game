@@ -8,7 +8,9 @@
     "build": "vite build",
     "preview": "vite preview --host",
     "test": "node tests/verify.mjs",
-    "test:browser": "vite build && node tests/browser.cjs"
+    "test:browser": "vite build && node tests/browser.cjs",
+    "zip": "vite build && node tools/zip.mjs",
+    "publish:itch": "vite build && butler push dist rustam-mood/chain-reaction:html5"
   },
   "dependencies": {
     "matter-js": "^0.20.0"

@@ -8,7 +8,8 @@ import { LEVELS, CHAPTERS } from '../src/core/levels.js';
 import { DEMO } from '../src/core/demo.js';
 import { runToEnd, createSim } from '../src/core/sim.js';
 import { validateParts } from '../src/core/rules.js';
-import { encodeParts, decodeParts, buildHash, parseHash } from '../src/core/share.js';
+import { encodeParts, decodeParts, buildHash, parseHash, shareUrl } from '../src/core/share.js';
+import { PORTAL_PAGES } from '../src/config.js';
 import { starsFor, parFor } from '../src/core/stars.js';
 import { tutorialStep, tutorialGhost, NEAR } from '../src/core/tutorial.js';
 import { createStorage } from '../src/core/storage.js';
@@ -197,6 +198,21 @@ console.log('Сброс и смена уровня:');
   s3.startRun();
   check(runUntil(s3, 'showWin', 25) && s3.result.stars >= 1, 'без сброса экран победы показывается');
 }
+
+console.log('Ссылка «Поделиться»');
+{
+  const itch = { hostname: 'html-classic.itch.zone', origin: 'https://html-classic.itch.zone', pathname: '/html/21464609/index.html' };
+  check(shareUrl(itch, '#l=1&s=p64.74.2', PORTAL_PAGES) === 'https://moodrustam-tech.github.io/chain-reaction-game/#l=1&s=p64.74.2',
+    'внутри itch.io ссылка ведёт на постоянный адрес игры, а не на адрес сборки itch.zone');
+  check(shareUrl({ hostname: 'v6p9d9t4.ssl.hwcdn.net', origin: 'https://v6p9d9t4.ssl.hwcdn.net', pathname: '/html/1/index.html' }, '#l=2', PORTAL_PAGES).startsWith('https://moodrustam-tech.github.io/chain-reaction-game/'),
+    'старый CDN itch.io тоже распознаётся');
+  check(shareUrl({ hostname: 'example.com', origin: 'https://example.com', pathname: '/game/' }, '#l=3', PORTAL_PAGES) === 'https://example.com/game/#l=3',
+    'на своём хостинге ссылка ведёт на текущий адрес');
+  check(shareUrl({ hostname: 'notitch.zone', origin: 'https://notitch.zone', pathname: '/' }, '#l=1', PORTAL_PAGES) === 'https://notitch.zone/#l=1',
+    'похожий чужой домен не принимается за itch.io');
+}
+
+await (await import('./zip.mjs')).run(check);
 
 // Ошибки из ревью, краевые случаи и фаззинг — tests/robust.mjs
 await (await import('./robust.mjs')).run(check);
