@@ -40,6 +40,10 @@ node tools/screenshots.cjs
 
 Скриншоты всех экранов (телефон 390×844, телефон боком, компьютер 1440×900) в `docs/screenshots/` (нужна сборка `npm run build`). `node tools/difficulty.mjs` — оценка сложности уровней, `node tools/palette-check.mjs` — контраст и различимость цветов.
 
+## Публикация
+
+`npm run build` собирает игру в `dist/` с относительными путями, так что её можно выложить на любой статический хостинг и в любую подпапку. `npm run zip` упаковывает `dist/` в `chain-reaction-web.zip` для itch.io: «Kind of project: HTML», загрузить архив, отметить «This file will be played in the browser», размер окна 960×640, включить «Mobile friendly» и кнопку полноэкранного режима.
+
 ## Управление
 
 | Действие | Телефон | Компьютер |

@@ -8,7 +8,8 @@
     "build": "vite build",
     "preview": "vite preview --host",
     "test": "node tests/verify.mjs",
-    "test:browser": "vite build && node tests/browser.cjs"
+    "test:browser": "vite build && node tests/browser.cjs",
+    "zip": "vite build && cd dist && rm -f ../chain-reaction-web.zip && zip -qr ../chain-reaction-web.zip ."
   },
   "dependencies": {
     "matter-js": "^0.20.0"
