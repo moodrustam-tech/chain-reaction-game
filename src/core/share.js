@@ -80,3 +80,12 @@ export function resolveLink(levels, hash) {
   }
   return { idx, parts, dropped: h.parts.length - parts.length };
 }
+
+// Адрес для «Поделиться»: страница игры на площадке, если игра запущена
+// с её служебного домена, иначе текущий адрес без старого hash.
+export function shareUrl(loc, hash, portals = []) {
+  const host = String(loc?.hostname || '').toLowerCase();
+  const portal = portals.find((p) => p.hosts.some((h) => host === h || host.endsWith('.' + h)));
+  const base = portal ? portal.page : String(loc?.origin || '') + String(loc?.pathname || '');
+  return base + hash;
+}
