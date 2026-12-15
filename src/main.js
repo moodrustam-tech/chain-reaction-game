@@ -8,8 +8,7 @@ import { parFor } from './core/stars.js';
 import { tutorialStep, tutorialGhost } from './core/tutorial.js';
 import { PARTS, PART_ORDER, SNAP_POS, SNAP_ANGLE } from './core/parts.js';
 import { inZones, findOverlaps } from './core/rules.js';
-import { buildHash, resolveLink, normAngle, shareUrl } from './core/share.js';
-import { PORTAL_PAGES } from './config.js';
+import { buildHash, resolveLink, normAngle } from './core/share.js';
 import { Renderer, drawPartIcon, canRotate, handleAxis } from './render.js';
 import { sfx, music, unlockAudio, setVolumes, suspendAudio, resumeAudio } from './audio.js';
 import { createModals } from './ui/modals.js';
@@ -548,7 +547,7 @@ function plural(n, one, few, many) {
 const isPhone = () => matchMedia('(pointer: coarse)').matches;
 
 async function share() {
-  const url = shareUrl(location, buildHash(level().id, state.parts), PORTAL_PAGES);
+  const url = location.origin + location.pathname + buildHash(level().id, state.parts);
   const text = `«Цепная реакция», уровень ${levelNum(state.levelIdx)} «${level().name}». Повтори, если сможешь!`;
   const data = { title: 'Цепная реакция', text, url };
   if (isPhone() && navigator.share && (!navigator.canShare || navigator.canShare(data))) {
