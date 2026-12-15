@@ -198,6 +198,8 @@ console.log('Сброс и смена уровня:');
   check(runUntil(s3, 'showWin', 25) && s3.result.stars >= 1, 'без сброса экран победы показывается');
 }
 
+await (await import('./zip.mjs')).run(check);
+
 // Ошибки из ревью, краевые случаи и фаззинг — tests/robust.mjs
 await (await import('./robust.mjs')).run(check);
 
