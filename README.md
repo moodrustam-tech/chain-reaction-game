@@ -44,7 +44,7 @@ node tools/screenshots.cjs
 
 `npm run build` собирает игру в `dist/` с относительными путями, так что её можно выложить на любой статический хостинг и в любую подпапку. `npm run zip` упаковывает `dist/` в `chain-reaction-web.zip` для itch.io: «Kind of project: HTML», загрузить архив, отметить «This file will be played in the browser», размер окна 960×640, включить «Mobile friendly» и кнопку полноэкранного режима.
 
-**Обновление через butler.** `npm run publish:itch` собирает игру и загружает `dist/` в канал `html5` страницы `rustam-mood/chain-reaction` утилитой [butler](https://itch.io/docs/butler/). Нужны установленный `butler` и ключ itch.io в переменной окружения `BUTLER_API_KEY`. butler обновляет ту же загрузку, поэтому адрес игры и ссылки «Поделиться» сохраняются между версиями (при ручной замене архива адрес меняется). После первой загрузки через butler отметьте её «This file will be played in the browser» и удалите загруженный вручную архив.
+**Обновление через butler.** `npm run publish:itch` собирает игру и загружает `dist/` в канал `html5` страницы `rustam-mood/chain-reaction` утилитой [butler](https://itch.io/docs/butler/). Нужны установленный `butler` и ключ itch.io в переменной окружения `BUTLER_API_KEY`. butler обновляет ту же загрузку и загружает только изменения. Но адрес файла игры на itch.io содержит номер сборки (`html-classic.itch.zone/html/<загрузка>-<сборка>/`), поэтому ссылки «Поделиться» после обновления указывают на прошлую сборку; без номера сборки адрес не открывается. После первой загрузки через butler отметьте её «This file will be played in the browser» и удалите загруженный вручную архив.
 
 ## Управление
 
