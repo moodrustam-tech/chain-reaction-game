@@ -61,9 +61,9 @@ async function winLevel(page, idx) {
 
       await page.click('#btn-levels');
       check(await page.isVisible('#scr-levels'), '«Уровни» открывает выбор уровня');
-      check((await page.$$eval('.chapter', (els) => els.length)) === 3, 'три главы');
+      check((await page.$$eval('.chapter', (els) => els.length)) === 5, 'пять глав');
       const locked = await page.$$eval('.lvl.locked', (els) => els.length);
-      check(locked === 14, `закрыто 14 из 15 уровней (закрыто: ${locked})`);
+      check(locked === 39, `закрыто 39 из 40 уровней (закрыто: ${locked})`);
       await page.click('.lvl[data-i="0"]');
       check(await page.isVisible('#scr-game'), 'выбор уровня открывает игру');
       check(await page.isVisible('#coach'), 'на первом уровне видна подсказка обучения');

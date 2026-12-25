@@ -5,7 +5,7 @@
 import { SNAP_POS, SNAP_ANGLE, isPartType } from './parts.js';
 import { inZones } from './rules.js';
 
-const TYPE_TO_CHAR = { plank: 'p', domino: 'd', ball: 'b', spring: 's', fan: 'f' };
+const TYPE_TO_CHAR = { plank: 'p', domino: 'd', ball: 'b', spring: 's', fan: 'f', conveyor: 'c', magnet: 'm' };
 const CHAR_TO_TYPE = Object.fromEntries(Object.entries(TYPE_TO_CHAR).map(([k, v]) => [v, k]));
 export const MAX_LINK_PARTS = 30;
 const MAX_HASH_LEN = 2000;

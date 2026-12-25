@@ -32,7 +32,9 @@ function randomParts() {
         x = snap(z.x0 + rnd() * (z.x1 - z.x0), SNAP_POS);
         y = snap(z.y0 + rnd() * (z.y1 - z.y0), SNAP_POS);
       } while (!inZones(level, x, y) && ++k < 100);
-      parts.push({ type, x, y, a: snap(-90 + rnd() * 180, SNAP_ANGLE) });
+      // Конвейер едет по своей длине: 0° и 180° — разные направления, поэтому весь круг
+      const span = type === 'conveyor' ? 360 : 180;
+      parts.push({ type, x, y, a: type === 'magnet' || type === 'ball' ? 0 : snap(-span / 2 + rnd() * span, SNAP_ANGLE) });
     }
   }
   return [...fixed, ...parts];
