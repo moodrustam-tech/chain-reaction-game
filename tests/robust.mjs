@@ -350,6 +350,45 @@ export async function run(check) {
     check(saveErrors === 0, '500 случайно испорченных сохранений: старт без исключений');
   }
 
+  // ---------- Площадка: Яндекс Игры ----------
+  console.log('Яндекс Игры (SDK на подделке):');
+  {
+    const { yandexPlatform, webPlatform, detectPlatform, isYandexHost } = await import('../src/platform.js');
+    const calls = [];
+    let cloud = { save: { version: 3, levels: { 1: { stars: 2 }, 3: { stars: 3 } }, tutorialDone: true } };
+    const fake = {
+      environment: { i18n: { lang: 'ru' } },
+      features: { LoadingAPI: { ready: () => calls.push('ready') }, GameplayAPI: { start: () => calls.push('start'), stop: () => calls.push('stop') } },
+      adv: { showFullscreenAdv: ({ callbacks }) => { calls.push('ad'); callbacks.onOpen(); setTimeout(() => callbacks.onClose(true), 5); } },
+      getPlayer: async () => ({ getData: async () => cloud, setData: async (d) => { calls.push('setData'); cloud = d; } }),
+      on: () => {},
+    };
+    const y = yandexPlatform(fake, { debounceMs: 5 });
+    y.ready();
+    y.setGameplay(true); y.setGameplay(true); y.setGameplay(false); y.setGameplay(false);
+    check(calls.join() === 'ready,start,stop', `ready и start/stop уходят в SDK без повторов (${calls.join()})`);
+    const ev = [];
+    const shown = await y.interstitial({ onOpen: () => ev.push('open'), onClose: () => ev.push('close') });
+    check(shown && ev.join() === 'open,close', 'реклама: игра узнаёт о начале и конце показа');
+    check(!y.canShare, 'на Яндексе нет кнопки «Поделиться» (ссылки наружу запрещены)');
+    const { st } = memStore();
+    const p = createProgress(st, { onSave: (d) => y.saveCloud(d) });
+    p.complete(2, 3);
+    check(p.mergeCloud(await y.loadCloud()) && p.stars(1) === 2 && p.stars(3) === 3 && p.stars(2) === 3 && p.tutorialDone, 'прогресс из облака сливается с местным (лучшие звёзды)');
+    check(!p.mergeCloud({ version: 3, levels: { 1: { stars: 1 } } }), 'худший облачный результат не затирает местный');
+    check(!p.mergeCloud('мусор') && !p.mergeCloud({ version: 0 }), 'битые облачные данные игнорируются');
+    p.complete(4, 1); p.complete(5, 1); p.complete(6, 2);
+    await new Promise((r) => setTimeout(r, 40));
+    check(calls.filter((c) => c === 'setData').length === 1 && cloud.save.levels[6].stars === 2, 'запись в облако склеивается: несколько сохранений — один запрос');
+    const broken = yandexPlatform({ features: {}, adv: { showFullscreenAdv() { throw new Error('нет рекламы'); } }, getPlayer: () => { throw new Error('нет игрока'); } });
+    check(noThrow(() => { broken.ready(); broken.setGameplay(true); broken.saveCloud({}); }) && !(await broken.interstitial()) && (await broken.loadCloud()) === null, 'SDK без функций или с ошибками не роняет игру');
+    check((await detectPlatform({ location: { hostname: 'example.com' } })).name === 'web', 'вне Яндекса — обычный веб, SDK не грузится');
+    check((await detectPlatform({ location: { hostname: 'x' }, YaGames: { init: async () => fake } })).name === 'yandex', 'есть YaGames — адаптер Яндекса');
+    check((await detectPlatform({ location: { hostname: 'x' }, YaGames: { init: async () => { throw new Error('x'); } } })).name === 'web', 'YaGames.init с ошибкой — откат на обычный веб');
+    check(isYandexHost({ hostname: 'app-123.games.s3.yandex.net' }) && !isYandexHost({ hostname: 'notyandex.net' }) && !isYandexHost({ hostname: 'moodrustam-tech.github.io' }), 'домен Яндекс Игр распознаётся, похожие чужие — нет');
+    check(webPlatform().canShare, 'в обычном вебе «Поделиться» есть');
+  }
+
   // ---------- Палитра ----------
   console.log('Палитра и доступность:');
   {
