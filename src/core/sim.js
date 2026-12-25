@@ -1,7 +1,7 @@
 // Детерминированная симуляция уровня. Не зависит от DOM: работает и в браузере, и в Node.
 import Matter from 'matter-js';
 import {
-  PARTS, isPartType, SPRING_SPEED, FAN_RANGE, FAN_WIDTH, FAN_ACCEL_NEAR, FAN_ACCEL_FAR,
+  PARTS, isPartType, SPRING_SPEED, CONVEYOR_SPEED, CONVEYOR_GRIP, MAGNET_RANGE, MAGNET_ACCEL, FAN_RANGE, FAN_WIDTH, FAN_ACCEL_NEAR, FAN_ACCEL_FAR,
 } from './parts.js';
 
 const { Engine, Bodies, Body, Composite, Events, Common } = Matter;
@@ -71,6 +71,12 @@ function makeBody(o, source, index) {
     case 'fan':
       body = rect(o.x, o.y, PARTS.fan.w, PARTS.fan.h, a, STATIC_OPTS);
       meta.color = COLORS.fan;
+      break;
+    case 'conveyor':
+      body = rect(o.x, o.y, PARTS.conveyor.w, PARTS.conveyor.h, a, { ...STATIC_OPTS, friction: 0, restitution: 0 }); // скорость задаёт лента, а не трение
+      break;
+    case 'magnet':
+      body = rect(o.x, o.y, PARTS.magnet.w, PARTS.magnet.h, a, STATIC_OPTS);
       break;
     case 'domino':
       body = rect(o.x, o.y, o.w || PARTS.domino.w, o.h || PARTS.domino.h, a, DYNAMIC_OPTS.domino);
@@ -154,7 +160,10 @@ export function createSim(level, parts) {
 
   const dynamics = bodies.filter((b) => !b.isStatic);
   const springs = placed.filter((b) => b.plugin.kind === 'spring');
-  const fans = placed.filter((b) => b.plugin.kind === 'fan');
+  const fans = bodies.filter((b) => b.plugin && b.plugin.kind === 'fan'); // и детали игрока, и закреплённые в уровне
+  // Конвейеры и магниты бывают и деталями игрока, и частью уровня
+  const conveyors = bodies.filter((b) => b.plugin && b.plugin.kind === 'conveyor');
+  const magnets = bodies.filter((b) => b.plugin && b.plugin.kind === 'magnet');
   const target = dynamics.find((b) => b.plugin.target) || null;
 
   const sim = {
@@ -194,6 +203,7 @@ export function createSim(level, parts) {
     }
   });
 
+  sim.forces = { conveyors, magnets };
   sim.step = () => stepSim(sim, springs, fans);
   sim.destroyed = false;
   sim.destroy = () => {
@@ -220,6 +230,49 @@ function applyFans(sim, fans) {
         const k = FAN_ACCEL_NEAR + (FAN_ACCEL_FAR - FAN_ACCEL_NEAR) * (along / FAN_RANGE);
         Body.applyForce(b, b.position, { x: dx * k * b.mass, y: dy * k * b.mass });
       }
+    }
+  }
+}
+
+function applyMagnets(sim) {
+  for (const m of sim.forces.magnets) {
+    for (const b of sim.dynamics) {
+      if (b.plugin.kind !== 'ball') continue;
+      const dx = m.position.x - b.position.x, dy = m.position.y - b.position.y;
+      const d = Math.hypot(dx, dy);
+      if (d >= MAGNET_RANGE || d < 1) continue;
+      const k = MAGNET_ACCEL * (1 - d / MAGNET_RANGE);
+      Body.applyForce(b, b.position, { x: (dx / d) * k * b.mass, y: (dy / d) * k * b.mass });
+    }
+  }
+}
+
+// Лента: тело, которое касается конвейера, плавно подхватывает скорость ленты вдоль её длины.
+// Направление задаёт поворот: 0° — вправо, 180° — влево (стрелки на ленте это показывают)
+function applyConveyors(sim) {
+  const belts = sim.forces.conveyors;
+  if (!belts.length) return;
+  const touching = new Set(); // пары «лента — тело»: касание по данным Matter
+  for (const pair of sim.engine.pairs.list) {
+    if (!pair.isActive) continue;
+    if (belts.includes(pair.bodyA) && !pair.bodyB.isStatic) touching.add(pair.bodyA.id + ':' + pair.bodyB.id);
+    if (belts.includes(pair.bodyB) && !pair.bodyA.isStatic) touching.add(pair.bodyB.id + ':' + pair.bodyA.id);
+  }
+  const half = PARTS.conveyor.h / 2;
+  for (const belt of belts) {
+    const tx = Math.cos(belt.angle), ty = Math.sin(belt.angle);
+    for (const o of sim.dynamics) {
+      let on = touching.has(belt.id + ':' + o.id);
+      // Шар подпрыгивает на ленте и теряет касание на шаг-другой — считаем «на ленте» и чуть над ней
+      if (!on && o.circleRadius) {
+        const rx = o.position.x - belt.position.x, ry = o.position.y - belt.position.y;
+        const along = rx * tx + ry * ty, across = -rx * ty + ry * tx;
+        on = Math.abs(along) <= PARTS.conveyor.w / 2 && Math.abs(across) <= half + o.circleRadius + 10;
+      }
+      if (!on) continue;
+      const vt = o.velocity.x * tx + o.velocity.y * ty;
+      const dv = (CONVEYOR_SPEED - vt) * CONVEYOR_GRIP;
+      Body.setVelocity(o, { x: o.velocity.x + dv * tx, y: o.velocity.y + dv * ty });
     }
   }
 }
@@ -266,19 +319,22 @@ function checkGoal(sim) {
 function stepSim(sim, springs, fans) {
   sim.events.length = 0;
   applyFans(sim, fans);
+  applyMagnets(sim);
   clampSpeeds(sim); // и до шага: скорость могли задать снаружи (батут, правка в редакторе)
   Engine.update(sim.engine, STEP_MS);
   applyBounces(sim);
+  applyConveyors(sim);
   clampSpeeds(sim);
   checkGoal(sim);
   sim.steps++;
 
   // Всё замерло?
-  let moving = fans.length > 0 && sim.dynamics.some((b) => b.speed > 0.01);
+  const pushers = fans.length + sim.forces.conveyors.length + sim.forces.magnets.length;
+  let moving = pushers > 0 && sim.dynamics.some((b) => b.speed > 0.01);
   if (!moving) moving = sim.dynamics.some((b) => b.speed > 0.08 || Math.abs(b.angularSpeed) > 0.005);
   sim.restSteps = moving ? 0 : sim.restSteps + 1;
   trackStill(sim);
-  if (fans.length) trackNovelty(sim);
+  if (pushers) trackNovelty(sim);
 
   trackFailZones(sim);
   trackClosest(sim);

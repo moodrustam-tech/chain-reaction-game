@@ -45,6 +45,8 @@ async function shots(browser, name) {
   await snap('02-title');
   await page.evaluate(() => window.__game.showScreen('levels'));
   await snap('03-levels');
+  await page.evaluate(() => { const el = document.getElementById('chapters'); el.scrollTop = el.scrollHeight; });
+  await snap('03b-levels-end');
   // Обучение на первом уровне
   await page.evaluate(() => { const g = window.__game; g.progress.data.tutorialDone = false; g.openLevel(0); });
   await snap('04-tutorial');
@@ -73,6 +75,17 @@ async function shots(browser, name) {
   await snap('09-ghost');
   await page.evaluate(() => window.__game.openPause());
   await snap('10-pause');
+  // Новые главы: карточка новой детали, фабрика и обсерватория
+  await page.evaluate(() => { const g = window.__game; g.modals.closeAll(); g.openLevel(g.LEVELS.findIndex((l) => l.id === 25)); });
+  await snap('13-new-part');
+  await page.evaluate(() => { const g = window.__game; const i = g.LEVELS.findIndex((l) => l.id === 30); g.openLevel(i, g.LEVELS[i].solution); g.state.selected = 1; g.state.rebuild(); });
+  await snap('14-factory');
+  await page.evaluate(() => { const g = window.__game; const i = g.LEVELS.findIndex((l) => l.id === 40); g.openLevel(i, g.LEVELS[i].solution); });
+  await snap('15-observatory');
+  await page.evaluate(() => window.__game.startRun());
+  await page.waitForTimeout(1500);
+  await snap('16-observatory-run');
+  await page.evaluate(() => { const g = window.__game; g.toBuild(); g.openPause(); });
   await page.evaluate(() => { window.__game.modals.closeAll(); window.__game.openSettings(); });
   await snap('11-settings');
   await page.evaluate(() => document.querySelector('.settings [data-act="reset"]').click());

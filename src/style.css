@@ -51,6 +51,8 @@
 }
 body[data-theme='garden'] { --sky-top: #BFE8D0; --sky-bottom: #F2FBE6; }
 body[data-theme='tower'] { --sky-top: #CFC6F2; --sky-bottom: #F3EEFF; }
+body[data-theme='factory'] { --sky-top: #C9DDE3; --sky-bottom: #EEF5F2; }
+body[data-theme='observatory'] { --sky-top: #C9C4EE; --sky-bottom: #ECE9FB; }
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body {
@@ -186,13 +188,15 @@ h1, h2, h3, p { margin: 0; }
 .chapter[data-theme='workshop'] .chapter-badge { background: #B3500E; }
 .chapter[data-theme='garden'] .chapter-badge { background: #13784A; }
 .chapter[data-theme='tower'] .chapter-badge { background: #5A33B0; }
+.chapter[data-theme='factory'] .chapter-badge { background: #3A4256; }
+.chapter[data-theme='observatory'] .chapter-badge { background: #9A2E2E; }
 .chapter-name { font-size: 20px; font-weight: 900; }
 .chapter-about { font-size: 15px; color: var(--ink-soft); }
 .chapter-meta { margin-left: auto; text-align: right; font-size: 15px; font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .progress { height: 12px; border-radius: 999px; background: var(--paper-deep); border: 2px solid var(--ink); overflow: hidden; margin-bottom: var(--s4); }
 .progress > i { display: block; height: 100%; background: var(--star); border-right: 2px solid var(--ink); }
 .progress > i[style='width:0%'] { border: 0; }
-.level-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--s2); }
+.level-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--s2); }
 .lvl {
   position: relative; aspect-ratio: 1 / 1.08; min-height: 56px; padding: var(--s1);
   flex-direction: column; gap: 2px; font-size: 24px;
@@ -265,6 +269,8 @@ h1, h2, h3, p { margin: 0; }
 .teaser { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 4px 0 12px; font-size: 16px; font-weight: 700; color: var(--ink); }
 .teaser-tag { background: var(--ink); color: var(--paper, #fff); font-size: 12px; font-weight: 900; text-transform: uppercase; letter-spacing: .04em; padding: 3px 8px; border-radius: 999px; }
 .sheet .row { margin-top: var(--s3); }
+.newpart { display: flex; gap: var(--s3); align-items: center; text-align: left; }
+.newpart canvas { flex: none; width: 56px; height: 56px; background: var(--paper-deep); border-radius: var(--r-sm); }
 
 /* Панель: детали + инструменты, в зоне большого пальца */
 #panel {
@@ -419,3 +425,4 @@ input[type='range']:focus-visible { outline: 3px solid var(--focus); outline-off
     animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important;
   }
 }
+.chapter-meta .i { width: 18px; height: 18px; color: var(--star); stroke: var(--star-shade); vertical-align: -3px; }

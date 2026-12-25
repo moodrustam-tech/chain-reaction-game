@@ -1,6 +1,6 @@
 // Отрисовка мира из примитивов Canvas 2D в стиле «цветной картон» (docs/ART_DIRECTION.md).
 import { WORLD_W, WORLD_H, FLOOR_Y } from './core/sim.js';
-import { PARTS, FAN_RANGE, FAN_WIDTH, isPartType } from './core/parts.js';
+import { PARTS, FAN_RANGE, FAN_WIDTH, MAGNET_RANGE, CONVEYOR_SPEED, isPartType } from './core/parts.js';
 import { PALETTE as P, PART_COLORS as PC, THEMES } from './ui/palette.js';
 
 const MAX_PARTICLES = 260; // потолок частиц: на слабом телефоне конфетти не должно ронять FPS
@@ -12,7 +12,7 @@ const easeOutBack = (t) => { const c = 1.70158; return 1 + (c + 1) * (t - 1) ** 
 // Куда смотрит ручка поворота: у вытянутых деталей — вдоль длины, у остальных — «вверх» детали
 // (у вентилятора и батута это направление потока и отскока).
 export function handleAxis(type) { return type === 'plank' ? 'x' : 'up'; }
-export const canRotate = (type) => isPartType(type) && type !== 'ball';
+export const canRotate = (type) => isPartType(type) && type !== 'ball' && type !== 'magnet';
 
 export class Renderer {
   constructor(canvas, { theme = 'workshop' } = {}) {
@@ -150,6 +150,35 @@ export class Renderer {
         g.lineTo(W, H);
         g.fill();
       }
+    } else if (this.theme === 'factory') {
+      // цех: дальние окна и шестерёнки
+      const cols = Math.max(3, Math.round(W / (150 * d)));
+      for (let i = 0; i < cols; i++) {
+        const x = (i + 0.2) * (W / cols), w = (W / cols) * 0.6, h = H * 0.14;
+        g.globalAlpha = 0.45; g.fillStyle = th.far;
+        roundRect(g, x, H * 0.08, w, h, 10 * d); g.fill();
+        g.globalAlpha = 0.7; g.strokeStyle = '#FFFFFF'; g.lineWidth = 3 * d; // переплёт окна
+        g.beginPath(); g.moveTo(x + w / 2, H * 0.08); g.lineTo(x + w / 2, H * 0.08 + h); g.moveTo(x, H * 0.08 + h / 2); g.lineTo(x + w, H * 0.08 + h / 2); g.stroke();
+      }
+      g.globalAlpha = 1;
+      g.fillStyle = th.near;
+      for (const [fx, fy, r] of [[0.12, 0.82, 60], [0.88, 0.78, 80], [0.5, 0.95, 50]]) gear(g, fx * W, fy * H, r * d);
+    } else if (this.theme === 'observatory') {
+      // ночное небо: звёзды и купол
+      let seed = 11;
+      const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+      g.fillStyle = '#FFFFFF';
+      for (let i = 0; i < 70; i++) {
+        g.globalAlpha = 0.35 + rnd() * 0.6;
+        g.beginPath(); g.arc(rnd() * W, rnd() * H * 0.7, (0.8 + rnd() * 1.8) * d, 0, Math.PI * 2); g.fill();
+      }
+      g.globalAlpha = 1;
+      g.fillStyle = '#F4EFD0';
+      g.beginPath(); g.arc(W * 0.85, H * 0.13, 34 * d, 0, Math.PI * 2); g.fill();
+      g.fillStyle = th.skyTop;
+      g.beginPath(); g.arc(W * 0.85 + 14 * d, H * 0.13 - 8 * d, 30 * d, 0, Math.PI * 2); g.fill();
+      g.fillStyle = th.far;
+      g.beginPath(); g.arc(W * 0.15, H, 120 * d, Math.PI, 0); g.fill();
     } else if (this.theme === 'tower') {
       // звёзды и дальние мельницы
       g.fillStyle = '#FFFFFF';
@@ -211,7 +240,7 @@ export class Renderer {
     // игровое поле — светлая «доска» со скруглёнными углами
     ctx.save();
     roundRect(ctx, 0, 0, WORLD_W, WORLD_H, 18);
-    ctx.fillStyle = 'rgba(255,255,255,0.32)';
+    ctx.fillStyle = `rgba(255,255,255,${THEMES[this.theme].board ?? 0.32})`;
     ctx.fill();
     ctx.clip();
     this.drawWorldDecor();
@@ -262,6 +291,21 @@ export class Renderer {
         for (let i = 0; i < 4; i++) { ctx.rotate(Math.PI / 2); roundRect(ctx, -6, -70, 12, 64, 4); ctx.fill(); }
         ctx.restore();
       }
+    } else if (this.theme === 'factory') {
+      // трубы под потолком
+      ctx.fillStyle = 'rgba(62,74,82,0.12)';
+      ctx.fillRect(0, 40, WORLD_W, 14);
+      for (const x of [140, 420, 690]) ctx.fillRect(x, 40, 14, 60);
+    } else if (this.theme === 'observatory') {
+      // телескоп вдали
+      ctx.save();
+      ctx.fillStyle = 'rgba(58,63,117,0.18)';
+      ctx.translate(690, 150);
+      ctx.rotate(-0.5);
+      roundRect(ctx, -60, -12, 120, 24, 10); ctx.fill();
+      ctx.restore();
+      ctx.fillStyle = 'rgba(58,63,117,0.18)';
+      ctx.fillRect(686, 150, 8, 70);
     } else {
       // мастерская: полка с банками на заднем плане
       ctx.fillStyle = 'rgba(138,75,18,0.12)';
@@ -530,6 +574,38 @@ export class Renderer {
       ctx.restore();
       roundRect(ctx, -w / 2, -h / 2, w, h, 8);
       ctx.strokeStyle = PC.spring.edge; ctx.lineWidth = 2.5; ctx.stroke();
+    } else if (kind === 'conveyor') {
+      const { w, h } = PARTS.conveyor;
+      roundRect(ctx, -w / 2, -h / 2, w, h, h / 2);
+      ctx.fillStyle = PC.conveyor.fill; ctx.fill();
+      // бегущие шевроны показывают, куда едет лента
+      ctx.save();
+      roundRect(ctx, -w / 2 + 4, -h / 2 + 3, w - 8, h - 6, (h - 6) / 2); ctx.clip();
+      ctx.strokeStyle = '#F4C542'; ctx.lineWidth = 3; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      const step = 22;
+      const off = this.reducedMotion ? 0 : (this.time * CONVEYOR_SPEED * 60 * 0.5) % step;
+      for (let x = -w / 2 - step + off; x < w / 2 + step; x += step) {
+        ctx.beginPath(); ctx.moveTo(x - 4, -4); ctx.lineTo(x + 2, 0); ctx.lineTo(x - 4, 4); ctx.stroke();
+      }
+      ctx.restore();
+      ctx.fillStyle = '#C9CED8';
+      for (const x of [-w / 2 + h / 2, w / 2 - h / 2]) { ctx.beginPath(); ctx.arc(x, 0, h / 2 - 3, 0, Math.PI * 2); ctx.fill(); }
+      roundRect(ctx, -w / 2, -h / 2, w, h, h / 2);
+      ctx.strokeStyle = PC.conveyor.edge; ctx.lineWidth = 2.5; ctx.stroke();
+    } else if (kind === 'magnet') {
+      // поле магнита: пунктирный круг дальности
+      ctx.save();
+      ctx.rotate(-b.angle);
+      ctx.setLineDash([6, 10]);
+      ctx.lineDashOffset = this.reducedMotion ? 0 : this.time * 12;
+      ctx.strokeStyle = 'rgba(154,46,46,0.28)'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(0, 0, MAGNET_RANGE, 0, Math.PI * 2); ctx.stroke();
+      ctx.setLineDash([]);
+      const pulse = this.reducedMotion ? 0.5 : (this.time * 0.8) % 1;
+      ctx.strokeStyle = `rgba(154,46,46,${0.25 * (1 - pulse)})`;
+      ctx.beginPath(); ctx.arc(0, 0, 30 + (1 - pulse) * (MAGNET_RANGE - 30), 0, Math.PI * 2); ctx.stroke();
+      ctx.restore();
+      drawHorseshoe(ctx);
     } else if (kind === 'fan') {
       const { w, h } = PARTS.fan;
       // поток воздуха
@@ -719,6 +795,34 @@ export class Renderer {
   }
 }
 
+// Подкова магнита в квадрате 40×40: красная дуга, серебристые полюса
+function drawHorseshoe(ctx) {
+  ctx.save();
+  ctx.lineCap = 'butt';
+  ctx.strokeStyle = PC.magnet.edge; ctx.lineWidth = 16;
+  ctx.beginPath(); ctx.arc(0, 2, 12, Math.PI, 0, true); ctx.stroke();
+  ctx.strokeStyle = PC.magnet.fill; ctx.lineWidth = 11;
+  ctx.beginPath(); ctx.arc(0, 2, 12, Math.PI, 0, true); ctx.stroke();
+  ctx.fillStyle = PC.magnet.edge;
+  ctx.fillRect(-20, -18, 16, 22); ctx.fillRect(4, -18, 16, 22);
+  ctx.fillStyle = PC.magnet.fill;
+  ctx.fillRect(-17.5, -6, 11, 9); ctx.fillRect(6.5, -6, 11, 9);
+  ctx.fillStyle = '#D9DDE6';
+  ctx.fillRect(-17.5, -15.5, 11, 9); ctx.fillRect(6.5, -15.5, 11, 9);
+  ctx.restore();
+}
+
+function gear(g, x, y, r) {
+  g.beginPath();
+  for (let i = 0; i < 16; i++) {
+    const a = (i / 16) * Math.PI * 2;
+    const rr = i % 2 ? r : r * 1.18;
+    g.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr);
+  }
+  g.closePath();
+  g.fill();
+}
+
 function rotate(x, y, a) { return { x: x * Math.cos(a) - y * Math.sin(a), y: x * Math.sin(a) + y * Math.cos(a) }; }
 
 function partShape(ctx, kind, b) {
@@ -771,6 +875,13 @@ export function drawPartIcon(canvas, type, size = 40) {
     roundRect(ctx, -16, 5, 32, 9, 4); ctx.stroke();
     ctx.strokeStyle = c.edge; ctx.lineWidth = 3;
     ctx.beginPath(); ctx.moveTo(0, 1); ctx.lineTo(0, -15); ctx.moveTo(-6, -9); ctx.lineTo(0, -15); ctx.lineTo(6, -9); ctx.stroke();
+  } else if (type === 'conveyor') {
+    roundRect(ctx, -18, -5, 36, 10, 5); ctx.fill(); ctx.stroke();
+    ctx.strokeStyle = '#F4C542'; ctx.lineWidth = 2;
+    for (const x of [-8, 0, 8]) { ctx.beginPath(); ctx.moveTo(x - 2, -3); ctx.lineTo(x + 1.5, 0); ctx.lineTo(x - 2, 3); ctx.stroke(); }
+  } else if (type === 'magnet') {
+    ctx.scale(0.75, 0.75);
+    drawHorseshoe(ctx);
   } else if (type === 'fan') {
     roundRect(ctx, -12, -3, 24, 18, 5); ctx.fill(); ctx.stroke();
     ctx.strokeStyle = 'rgba(112,64,200,0.7)'; ctx.lineWidth = 2.5;

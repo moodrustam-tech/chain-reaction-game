@@ -78,7 +78,7 @@ function showScreen(name) {
   if (name !== 'game') clearHash();
   if (name === 'title') { updateTitle(); resizeTitle(); }
   if (name === 'levels') renderLevels();
-  if (name === 'game') { resize(); afterBuild(); }
+  if (name === 'game') { resize(); afterBuild(); if (!state.fromLink) showNewPart(state.levelIdx); }
   last = performance.now();
 }
 
@@ -150,6 +150,8 @@ function loadLevel(idx, parts = [], fromLink = false) {
   state.fails = 0;
   state.ghostCount = 0;
   state.loadLevel(idx, parts);
+  clearTimeout(toastTimer);
+  $('toast').hidden = true; // подсказка прошлого уровня не переезжает на новый
   renderer.clearEffects();
   renderer.setTheme(chapterOf(level()).theme);
   if (screen === 'game') document.body.dataset.theme = chapterOf(level()).theme;
@@ -162,8 +164,21 @@ function loadLevel(idx, parts = [], fromLink = false) {
   $('task').textContent = level().task;
   $('level-task').textContent = level().task;
   $('task').classList.remove('dim');
-  if (fromLink && parts.length) toast('Конструкция из ссылки загружена — жми «Пуск»', 4000);
+  state.fromLink = fromLink && parts.length > 0;
+  if (state.fromLink) toast('Конструкция из ссылки загружена — жми «Пуск»', 4000);
   if (screen === 'game') music.play(ch.theme);
+}
+
+// Уровень, где деталь встречается впервые, коротко её представляет (кроме обучения на уровне 1)
+const firstUse = {};
+LEVELS.forEach((l, i) => { for (const t of Object.keys(l.inventory)) if (!(t in firstUse)) firstUse[t] = i; });
+function showNewPart(idx) {
+  const type = Object.keys(firstUse).find((t) => firstUse[t] === idx && idx > 0);
+  if (!type || progress.isDone(LEVELS[idx].id)) return;
+  showSheet(`<div class="newpart"><canvas width="56" height="56" aria-hidden="true"></canvas>
+    <div><h3 id="sheet-title">Новая деталь: ${esc(PARTS[type].name)}</h3><p>${esc(PARTS[type].about)}</p></div></div>
+    <div class="row"><button class="btn btn-go" data-act="ok">${icon('check')}Понятно</button></div>`, () => hideSheet());
+  drawPartIcon($('sheet').querySelector('canvas'), type, 56);
 }
 
 function rebuild() {

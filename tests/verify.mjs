@@ -53,12 +53,12 @@ for (const [n, level] of LEVELS.entries()) {
 }
 
 console.log('Набор уровней:');
-check(LEVELS.length === 15, `уровней: ${LEVELS.length}`);
+check(LEVELS.length === 40, `уровней: ${LEVELS.length}`);
 {
   const ids = LEVELS.map((l) => l.id);
-  check(new Set(ids).size === ids.length && [...ids].sort((a, b) => a - b).every((id, i) => id === i + 1), 'id уровней уникальны и постоянны (1…15): на них ссылаются сохранения и ссылки');
+  check(new Set(ids).size === ids.length && [...ids].sort((a, b) => a - b).every((id, i) => id === i + 1), 'id уровней уникальны и постоянны (1…40): на них ссылаются сохранения и ссылки');
   check(LEVELS[0].id === 1, 'обучение — первый уровень');
-  check(CHAPTERS.length === 3 && CHAPTERS.every((c) => LEVELS.filter((l) => l.chapter === c.id).length === 5), '3 главы по 5 уровней');
+  check(CHAPTERS.length === 5 && CHAPTERS.every((c) => LEVELS.filter((l) => l.chapter === c.id).length === 8), '5 глав по 8 уровней');
   check(LEVELS.every((l, i) => i === 0 || l.chapter >= LEVELS[i - 1].chapter), 'уровни идут по главам подряд');
   check(LEVELS.every((l) => l.solution.every((p) => (l.inventory[p.type] || 0) > 0)), 'каждая деталь эталона есть в инвентаре уровня');
   check(runToEnd(DEMO, DEMO.solution).won, 'демо-машина титульного экрана срабатывает');
@@ -213,6 +213,33 @@ console.log('Ссылка «Поделиться»');
 }
 
 await (await import('./zip.mjs')).run(check);
+
+console.log('Новые детали: конвейер и магнит:');
+{
+  const base = { inventory: {}, zones: [], walls: [], objects: [{ type: 'ball', x: 300, y: 300, target: true }], goal: { type: 'basket', x: 650, y: 780, w: 120, h: 60 } };
+  const xAfter = (parts, steps = 90) => { const s = createSim(base, parts); for (let i = 0; i < steps; i++) s.step(); return s.target.position.x; };
+  check(xAfter([{ type: 'conveyor', x: 300, y: 400, a: 0 }]) > 380, 'конвейер под 0° везёт шар вправо');
+  check(xAfter([{ type: 'conveyor', x: 300, y: 400, a: 180 }]) < 220, 'конвейер под 180° везёт шар влево');
+  check(Math.abs(xAfter([], 40) - 300) < 2, 'без конвейера шар падает отвесно');
+  const pulled = createSim({ ...base, objects: [{ type: 'ball', x: 300, y: 300, target: true }, { type: 'box', x: 380, y: 300, w: 10, h: 60 }] }, [{ type: 'magnet', x: 450, y: 300, a: 0 }]);
+  const box0 = pulled.dynamics.find((b) => b.plugin.kind === 'box').position.x;
+  for (let i = 0; i < 20; i++) pulled.step();
+  check(pulled.target.position.x > 305, 'магнит притягивает шар');
+  check(Math.abs(pulled.dynamics.find((b) => b.plugin.kind === 'box').position.x - box0) < 3, 'магнит не тянет остальные тела (только шары)');
+  const fanLevel = { ...base, objects: [{ type: 'ball', x: 300, y: 600, target: true }, { type: 'fan', x: 300, y: 755, a: 0 }] };
+  const fs = createSim(fanLevel, []);
+  for (let i = 0; i < 30; i++) fs.step();
+  check(fs.target.position.y < 600, 'вентилятор, закреплённый в уровне, тоже дует');
+  const FEATURE = { 3: 'fan', 4: 'conveyor', 5: 'magnet' };
+  for (const L of LEVELS.filter((l) => l.id > 15)) {
+    const f = FEATURE[L.chapter];
+    if (f && L.inventory[f]) check(L.solution.some((p) => p.type === f), `уровень ${L.id} «${L.name}»: эталон использует главную деталь главы (${f})`);
+    if (L.solution.length > 1) {
+      const redundant = L.solution.findIndex((_, i) => runToEnd(L, L.solution.filter((__, j) => j !== i)).won);
+      check(redundant < 0, `уровень ${L.id} «${L.name}»: каждая деталь эталона нужна`);
+    }
+  }
+}
 
 // Ошибки из ревью, краевые случаи и фаззинг — tests/robust.mjs
 await (await import('./robust.mjs')).run(check);

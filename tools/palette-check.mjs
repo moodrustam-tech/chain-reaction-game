@@ -37,7 +37,7 @@ export const TEXT_PAIRS = [
 
 export function report() {
   const rows = TEXT_PAIRS.map(([name, fg, bg, need]) => ({ name, fg, bg, need, ratio: contrast(fg, bg) }));
-  const keys = ['plank', 'domino', 'ball', 'target', 'spring', 'fan'];
+  const keys = ['plank', 'domino', 'ball', 'target', 'spring', 'fan', 'conveyor', 'magnet'];
   const cvd = {};
   for (const [mode, m] of Object.entries({ normal: null, ...CVD })) {
     let min = Infinity, pair = '';

@@ -220,6 +220,8 @@ export const sfx = {
 const THEMES = {
   menu: { root: 0, bpm: 84, chords: [[0, 4, 7], [-3, 0, 4], [5, 9, 12], [7, 11, 14]] },
   workshop: { root: 0, bpm: 88, chords: [[0, 4, 7], [5, 9, 12], [-3, 0, 4], [7, 11, 14]] },
+  factory: { root: 5, bpm: 104, chords: [[0, 4, 7], [-2, 2, 5], [-4, 0, 3], [-5, -1, 2]] },
+  observatory: { root: -5, bpm: 72, chords: [[0, 4, 7, 11], [-3, 0, 4, 7], [5, 9, 12, 16], [7, 11, 14, 17]] },
   garden: { root: 2, bpm: 96, chords: [[0, 4, 7], [7, 11, 14], [-3, 0, 4], [5, 9, 12]] },
   tower: { root: -3, bpm: 80, chords: [[0, 3, 7], [-4, 0, 3], [3, 7, 10], [-2, 2, 5]] },
 };

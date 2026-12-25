@@ -200,7 +200,7 @@ export async function run(check) {
     const view = { sim, mode: 'build', selected: 0, invalid: new Set([0, 1, 5]), zones: lvl.zones, parts: lvl.solution };
     check(noThrow(() => r.draw(view, 0.016)), 'деталь неизвестного вида, отмеченная как неверная, не роняет кадр');
     let ok = true;
-    for (const theme of ['workshop', 'garden', 'tower']) {
+    for (const theme of ['workshop', 'garden', 'tower', 'factory', 'observatory']) {
       r.setTheme(theme);
       r.setReducedMotion(theme === 'tower');
       for (const L of LEVELS) {
@@ -213,7 +213,7 @@ export async function run(check) {
         s.destroy();
       }
     }
-    check(ok, 'все уровни рисуются во всех трёх темах, в том числе в режиме «меньше движения»');
+    check(ok, 'все уровни рисуются во всех пяти темах, в том числе в режиме «меньше движения»');
     check(r.particles.length <= 260, 'потолок частиц соблюдается');
     delete globalThis.document;
     delete globalThis.window;
