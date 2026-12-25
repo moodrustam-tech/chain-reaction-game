@@ -197,6 +197,11 @@ h1, h2, h3, p { margin: 0; }
 .progress > i { display: block; height: 100%; background: var(--star); border-right: 2px solid var(--ink); }
 .progress > i[style='width:0%'] { border: 0; }
 .level-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--s2); }
+/* На широком экране карточки не растягиваются на всю главу: не больше 96 px, ряд по центру */
+@media (min-width: 560px) {
+  .level-grid { grid-template-columns: repeat(8, minmax(0, 76px)); justify-content: center; gap: var(--s3); }
+  .lvl { font-size: 22px; }
+}
 .lvl {
   position: relative; aspect-ratio: 1 / 1.08; min-height: 56px; padding: var(--s1);
   flex-direction: column; gap: 2px; font-size: 24px;
