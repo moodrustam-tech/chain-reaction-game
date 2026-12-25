@@ -13,6 +13,7 @@ import { PORTAL_PAGES } from './config.js';
 import { Renderer, drawPartIcon, canRotate, handleAxis } from './render.js';
 import { sfx, music, unlockAudio, setVolumes, suspendAudio, resumeAudio } from './audio.js';
 import { createModals } from './ui/modals.js';
+import { webPlatform, detectPlatform } from './platform.js';
 
 const $ = (id) => document.getElementById(id);
 const icon = (name, cls = '') => `<svg class="i ${cls}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
@@ -35,7 +36,9 @@ state.paused = false;
 state.fails = 0; // неудачные пуски на текущем уровне
 state.ghostCount = 0; // сколько деталей эталона показано контуром (подсказка)
 
-const progress = createProgress(storage());
+// Площадка (Яндекс Игры или обычный веб). До ответа SDK игра работает как веб.
+let platform = webPlatform();
+const progress = createProgress(storage(), { onSave: (data) => platform.saveCloud(data) });
 const isUnlocked = (idx) => levelUnlocked(LEVELS, progress, idx);
 const level = () => state.level;
 const chapterOf = (lvl) => CHAPTERS.find((c) => c.id === lvl.chapter) || CHAPTERS[0];
@@ -532,13 +535,13 @@ function showWin() {
         : `<button class="btn btn-go btn-block btn-xl" data-act="next">Дальше${icon('next')}</button>`}
       <div class="row">
         <button class="btn" data-act="again">${icon('reset')}Ещё раз</button>
-        <button class="btn" data-act="share">${icon('share')}Поделиться</button>
+        ${platform.canShare ? `<button class="btn" data-act="share">${icon('share')}Поделиться</button>` : ''}
       </div>
     </div>`, {
     cls: 'win', label: 'Уровень пройден', dismissible: false,
     onAction(act) {
       sfx.tap();
-      if (act === 'next') { modals.closeAll(); loadLevel(nextIdx); showScreen('game'); }
+      if (act === 'next') { modals.closeAll(); maybeInterstitial().then(() => { loadLevel(nextIdx); showScreen('game'); }); }
       if (act === 'levels') showScreen('levels');
       if (act === 'again') { modals.closeAll(); toBuild(); }
       if (act === 'share') share();
@@ -933,8 +936,35 @@ function titleTick(dt, now) {
   titleRenderer.draw({ sim: title.sim, mode: 'run', selected: -1, invalid: null, zones: [], decorOnly: true }, dt);
 }
 
+// ---------- Реклама и «идёт игра» для площадки ----------
+const AD_MIN_INTERVAL_MS = 120000; // не чаще раза в 2 минуты (площадка может ограничивать и сама)
+const AD_AFTER_WINS = 3; // первую рекламу — не раньше третьей победы за сессию
+let adShowing = false;
+let lastAdAt = performance.now();
+let winsThisSession = 0;
+
+// Полноэкранная реклама между уровнями: только по переходу «Дальше», не на обучении
+async function maybeInterstitial() {
+  if (platform.name === 'web' || adShowing) return;
+  if (winsThisSession < AD_AFTER_WINS || performance.now() - lastAdAt < AD_MIN_INTERVAL_MS) return;
+  adShowing = true;
+  await platform.interstitial({
+    onOpen: () => { suspendAudio(); },
+    onClose: () => { resumeAudio(); },
+  });
+  adShowing = false;
+  lastAdAt = performance.now();
+  last = performance.now();
+}
+
+// Площадке сообщаем, когда идёт игровой процесс: экран уровня без пауз, окон и рекламы
+function syncGameplay() {
+  platform.setGameplay(screen === 'game' && !state.paused && !modals.count && !adShowing && !document.hidden);
+}
+
 let last = performance.now();
 function frame(now) {
+  syncGameplay();
   const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
   last = now;
   if (screen === 'title') titleTick(dt, now);
@@ -943,6 +973,7 @@ function frame(now) {
     for (const ev of out) {
       if (ev === 'win') {
         state.result.record = progress.complete(level().id, state.result.stars);
+        winsThisSession++;
         if (state.levelIdx === 0) progress.setTutorialDone();
       }
       if (ev === 'fail') {
@@ -1021,6 +1052,9 @@ window.addEventListener('hashchange', () => {
   openLevel(link.idx, link.parts, link.parts.length > 0);
 });
 
+// Долгое нажатие и правый клик не открывают системное меню поверх игры (требование площадок)
+document.addEventListener('contextmenu', (e) => { if (!e.target.closest('input')) e.preventDefault(); });
+
 // ---------- Старт ----------
 function boot() {
   const link = resolveLink(LEVELS, location.hash);
@@ -1033,13 +1067,33 @@ function boot() {
   }
   if (document.fonts && document.fonts.load) document.fonts.load("800 16px 'Nunito'").catch(() => {});
   requestAnimationFrame(frame);
+  detectPlatform().then(initPlatform);
+}
+
+async function initPlatform(p) {
+  platform = p;
+  document.body.dataset.platform = p.name;
+  // Пауза от площадки (системное окно, сворачивание) — как пауза игрока
+  p.onPause((paused) => {
+    if (paused) { suspendAudio(); cancelInput(); if (screen === 'game' && !modals.count) openPause(); }
+    else resumeAudio();
+  });
+  // Прогресс с другого устройства: берём лучшие звёзды
+  const cloud = await p.loadCloud();
+  if (cloud && progress.mergeCloud(cloud)) {
+    if (screen === 'title') updateTitle();
+    if (screen === 'levels') renderLevels();
+  }
+  if (p.name !== 'web') p.saveCloud(progress.data); // в облаке — объединённый прогресс
+  p.ready(); // игра загружена и готова: площадка убирает свой экран загрузки
 }
 
 // Для автоматических проверок в браузере
 window.__game = {
   state, LEVELS, CHAPTERS, progress, renderer, modals,
-  loadLevel, openLevel, startRun, toBuild, share, showScreen, openPause, openSettings, showWin,
+  loadLevel, openLevel, startRun, toBuild, share, showScreen, openPause, openSettings, showWin, maybeInterstitial,
   get screen() { return screen; },
+  get platform() { return platform; },
 };
 
 boot();

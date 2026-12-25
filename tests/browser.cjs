@@ -193,6 +193,55 @@ async function winLevel(page, idx) {
       }
     }
 
+    console.log('Яндекс Игры (поддельный SDK):');
+    {
+      const { ctx, page, errors } = await newPage(browser, { viewport: { width: 390, height: 844 } }, () => {
+        window.__ya = { calls: [], saved: null };
+        const log = (c) => window.__ya.calls.push(c);
+        window.YaGames = { init: async () => ({
+          environment: { i18n: { lang: 'ru' } },
+          features: { LoadingAPI: { ready: () => log('ready') }, GameplayAPI: { start: () => log('start'), stop: () => log('stop') } },
+          adv: { showFullscreenAdv: ({ callbacks }) => { log('ad'); callbacks.onOpen(); setTimeout(() => callbacks.onClose(true), 50); } },
+          getPlayer: async () => ({
+            getData: async () => ({ save: { version: 3, levels: { 1: { stars: 3 }, 2: { stars: 2 } }, tutorialDone: true } }),
+            setData: async (d) => { log('setData'); window.__ya.saved = d; },
+          }),
+          on: () => {},
+        }) };
+      });
+      await page.goto(URL);
+      await page.waitForFunction(() => window.__game && window.__game.platform.name === 'yandex');
+      await page.waitForFunction(() => window.__ya.calls.includes('ready'));
+      check(true, 'SDK инициализирован, LoadingAPI.ready() вызван после загрузки');
+      check(await page.evaluate(() => window.__game.progress.stars(1) === 3 && window.__game.progress.stars(2) === 2), 'прогресс из облака игрока подтянулся');
+      check((await page.textContent('#btn-play')).includes('Продолжить'), 'титул учитывает облачный прогресс');
+      check(!(await page.evaluate(() => window.__ya.calls.includes('start'))), 'в меню игровой процесс не идёт (GameplayAPI.start не вызван)');
+      await page.evaluate(() => window.__game.openLevel(2));
+      await page.waitForFunction(() => window.__ya.calls.includes('start'));
+      check(true, 'на экране уровня — GameplayAPI.start()');
+      await page.evaluate(() => window.__game.openPause());
+      await page.waitForFunction(() => window.__ya.calls.lastIndexOf('stop') > window.__ya.calls.lastIndexOf('start'));
+      check(true, 'на паузе — GameplayAPI.stop()');
+      await page.evaluate(() => window.__game.modals.closeAll());
+      await page.evaluate(() => { const g = window.__game; g.openLevel(0, g.LEVELS[0].solution); g.startRun(); });
+      await page.waitForSelector('.card.win', { timeout: 30000 });
+      check(!(await page.$('.win [data-act="share"]')), 'на Яндексе в окне победы нет «Поделиться»');
+      await page.waitForFunction(() => window.__ya.saved && window.__ya.saved.save, null, { timeout: 8000 });
+      check(true, 'прогресс записан в облако игрока (setData)');
+      await page.evaluate(() => window.__game.maybeInterstitial());
+      check(!(await page.evaluate(() => window.__ya.calls.includes('ad'))), 'реклама не показывается в самом начале сессии');
+      check(errors.length === 0, 'нет ошибок в консоли' + (errors.length ? ': ' + errors.join(' | ') : ''));
+      await ctx.close();
+    }
+    {
+      const { ctx, page, errors } = await newPage(browser, {}, () => { window.YaGames = { init: () => Promise.reject(new Error('нет сети')) }; });
+      await page.goto(URL);
+      await page.waitForFunction(() => window.__game);
+      await page.waitForTimeout(300);
+      check(await page.evaluate(() => window.__game.platform.name === 'web') && await page.isVisible('#scr-title') && errors.length === 0, 'SDK с ошибкой — игра работает как обычный веб');
+      await ctx.close();
+    }
+
     console.log('Телефон:');
     {
       const { ctx, page, errors } = await newPage(browser, { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 3 }, () => {

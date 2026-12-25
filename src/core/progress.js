@@ -96,7 +96,7 @@ export function parseSave(raw) {
   }
 }
 
-export function createProgress(store) {
+export function createProgress(store, { onSave } = {}) {
   let readOnly = false; // сохранение из более новой версии игры — не трогаем его
   let data = null;
   let status = 'empty';
@@ -127,6 +127,7 @@ export function createProgress(store) {
     if (readOnly) return false;
     const prev = store.get(SAVE_KEY);
     if (prev !== null && parseSave(prev).data) store.set(BAK_KEY, prev);
+    if (onSave) { try { onSave(data); } catch { /* облако не должно ломать игру */ } }
     return store.set(SAVE_KEY, JSON.stringify(data));
   }
   // После миграции, восстановления из копии или при битом сохранении сразу записываем рабочее
@@ -156,6 +157,20 @@ export function createProgress(store) {
     },
     get tutorialDone() { return data.tutorialDone; },
     setTutorialDone() { if (!data.tutorialDone) { data.tutorialDone = true; save(); } },
+    // Слить прогресс из облака площадки (другое устройство): по каждому уровню берём лучшие звёзды.
+    // Настройки остаются местными. Возвращает true, если что-то добавилось.
+    mergeCloud(raw) {
+      if (readOnly) return false;
+      const r = parseSave(raw);
+      if (!r.data) return false;
+      let changed = false;
+      for (const [id, l] of Object.entries(r.data.levels)) {
+        if (l.stars > this.stars(id)) { data.levels[id] = { stars: l.stars }; changed = true; }
+      }
+      if (r.data.tutorialDone && !data.tutorialDone) { data.tutorialDone = true; changed = true; }
+      if (changed) save();
+      return changed;
+    },
     // Сброс прогресса: уровни и обучение обнуляются, настройки звука остаются
     reset() {
       const settings = data.settings;
