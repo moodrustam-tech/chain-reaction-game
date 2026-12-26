@@ -17,6 +17,13 @@
 // - прогресс — в SDK.data: у вошедших игроков он хранится в их аккаунте CrazyGames;
 // - звук: игра слушает game.settings.muteAudio и выключает звук, когда площадка просит;
 // - ссылок наружу нет: «Поделиться» скрыта.
+//
+// ВКонтакте (мини-приложение / VK Игры, VK Bridge — грузится отдельным файлом только внутри ВК):
+// - VKWebAppInit — игра загружена;
+// - реклама между уровнями — VKWebAppShowNativeAds (interstitial), звук на время показа выключен;
+// - прогресс — VKWebAppStorageGet/Set (хранилище ВК, привязано к аккаунту игрока);
+// - язык — из параметра запуска vk_language;
+// - ВК свернул приложение (VKWebAppViewHide) — пауза, вернул (VKWebAppViewRestore) — продолжение.
 
 const SDK_TIMEOUT_MS = 6000;
 export const CLOUD_DEBOUNCE_MS = 3000; // лимит Яндекса на запись данных игрока — не чаще раза в пару секунд
@@ -32,6 +39,72 @@ export function webPlatform() {
     async loadCloud() { return null; },
     saveCloud() {},
     onPause() {},
+    onMute() {},
+    celebrate() {},
+  };
+}
+
+const VK_SAVE_KEY = 'cr_save';
+const VK_LANGS = { ua: 'uk', kz: 'kk' };
+
+/** Параметры запуска мини-приложения ВК (vk_app_id и подпись sign в адресе), или null вне ВК */
+export function vkLaunchParams(loc) {
+  try {
+    const q = new URLSearchParams((loc && loc.search) || '');
+    if (!q.get('vk_app_id') || !q.get('sign')) return null;
+    return { appId: q.get('vk_app_id'), lang: q.get('vk_language'), platform: q.get('vk_platform') };
+  } catch { return null; }
+}
+
+/** Адаптер над VK Bridge (проверяется в Node на подделке) */
+export function vkPlatform(bridge, params = {}) {
+  const pauseHandlers = [];
+  const send = (method, data) => {
+    try { return Promise.resolve(bridge.send(method, data)); } catch (e) { return Promise.reject(e); }
+  };
+  try {
+    bridge.subscribe((e) => {
+      const type = e && e.detail && e.detail.type;
+      if (type === 'VKWebAppViewHide') pauseHandlers.forEach((h) => h(true));
+      if (type === 'VKWebAppViewRestore') pauseHandlers.forEach((h) => h(false));
+    });
+  } catch { /* старый bridge */ }
+  const lang = params.lang ? (VK_LANGS[params.lang] || params.lang) : null;
+  return {
+    name: 'vk',
+    canShare: false,
+    lang,
+    ready() {},
+    setGameplay() {},
+    async interstitial({ onOpen, onClose } = {}) {
+      let opened = false;
+      try {
+        const check = await withTimeout(send('VKWebAppCheckNativeAds', { ad_format: 'interstitial' }), 5000);
+        if (!check || !check.result) return false;
+        opened = true;
+        if (onOpen) onOpen();
+        const res = await withTimeout(send('VKWebAppShowNativeAds', { ad_format: 'interstitial' }), 120000);
+        return !!(res && res.result);
+      } catch {
+        return false;
+      } finally {
+        if (opened && onClose) onClose();
+      }
+    },
+    async loadCloud() {
+      try {
+        const res = await withTimeout(send('VKWebAppStorageGet', { keys: [VK_SAVE_KEY] }), SDK_TIMEOUT_MS);
+        const item = res && Array.isArray(res.keys) && res.keys.find((k) => k.key === VK_SAVE_KEY);
+        return item && item.value ? JSON.parse(item.value) : null;
+      } catch { return null; }
+    },
+    saveCloud(data) {
+      let value;
+      try { value = JSON.stringify(data); } catch { return; }
+      if (value.length > 4096) return; // лимит хранилища ВК на одно значение
+      send('VKWebAppStorageSet', { key: VK_SAVE_KEY, value }).catch(() => {});
+    },
+    onPause(h) { pauseHandlers.push(h); },
     onMute() {},
     celebrate() {},
   };
@@ -242,6 +315,13 @@ export async function detectPlatform(win = globalThis.window) {
     if (YaGames && typeof YaGames.init === 'function') {
       const ysdk = await withTimeout(YaGames.init(), SDK_TIMEOUT_MS);
       return yandexPlatform(ysdk);
+    }
+    // ВКонтакте: bridge — отдельный файл, грузится только внутри ВК
+    const vk = win && vkLaunchParams(win.location);
+    if (vk) {
+      const bridge = win.vkBridge || (await withTimeout(import('@vkontakte/vk-bridge'), SDK_TIMEOUT_MS)).default;
+      await withTimeout(Promise.resolve(bridge.send('VKWebAppInit')), SDK_TIMEOUT_MS);
+      return vkPlatform(bridge, vk);
     }
     // CrazyGames
     let crazy = win && win.CrazyGames && win.CrazyGames.SDK;
