@@ -15,6 +15,7 @@
 // - midgame-реклама в естественных паузах (между уровнями), звук на время показа выключен;
 // - happytime() — радостный момент (пройден уровень);
 // - прогресс — в SDK.data: у вошедших игроков он хранится в их аккаунте CrazyGames;
+// - звук: игра слушает game.settings.muteAudio и выключает звук, когда площадка просит;
 // - ссылок наружу нет: «Поделиться» скрыта.
 
 const SDK_TIMEOUT_MS = 6000;
@@ -31,6 +32,7 @@ export function webPlatform() {
     async loadCloud() { return null; },
     saveCloud() {},
     onPause() {},
+    onMute() {},
     celebrate() {},
   };
 }
@@ -95,6 +97,12 @@ export function crazyPlatform(sdk) {
     },
     saveCloud(data) { safe(() => sdk.data && sdk.data.setItem(CRAZY_SAVE_KEY, JSON.stringify(data))); },
     onPause() {},
+    // Площадка сама выключает звук игры (своя кнопка): сразу текущее состояние, потом — каждое изменение
+    onMute(h) {
+      const muted = safe(() => !!(sdk.game.settings && sdk.game.settings.muteAudio));
+      h(!!muted);
+      safe(() => sdk.game.addSettingsChangeListener((st) => h(!!(st && st.muteAudio))));
+    },
     celebrate() { safe(() => sdk.game.happytime()); },
   };
 }
@@ -217,6 +225,7 @@ export function yandexPlatform(ysdk, { debounceMs = CLOUD_DEBOUNCE_MS } = {}) {
     },
     flushCloud() { if (saveTimer) { clearTimeout(saveTimer); flush(); } },
     onPause(h) { pauseHandlers.push(h); },
+    onMute() {},
     celebrate() {},
   };
 }

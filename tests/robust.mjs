@@ -418,6 +418,15 @@ export async function run(check) {
     check((await det.loadCloud()).levels[1].stars === 3, 'прогресс сохраняется в SDK.data и читается обратно');
     store.set('cr_save', '{битые');
     check((await det.loadCloud()) === null, 'битые данные SDK.data игнорируются');
+    {
+      let listener = null;
+      const seen = [];
+      const cp = crazyPlatform({ ...fake, game: { ...fake.game, settings: { muteAudio: true }, addSettingsChangeListener: (l) => { listener = l; } } });
+      cp.onMute((m) => seen.push(m));
+      listener({ muteAudio: false }); listener({ muteAudio: true });
+      check(seen.join() === 'true,false,true', `звук: игра узнаёт, что площадка выключила и включила звук (${seen.join()})`);
+      check(noThrow(() => crazyPlatform({ game: {} }).onMute(() => {})), 'SDK без настроек звука не роняет игру');
+    }
     const broken = crazyPlatform({ game: {}, ad: { requestAd() { throw new Error('нет рекламы'); } } });
     check(noThrow(() => { broken.ready(); broken.setGameplay(true); broken.celebrate(); broken.saveCloud({}); }) && !(await broken.interstitial()) && (await broken.loadCloud()) === null, 'SDK без функций или с ошибками не роняет игру');
     check((await detectPlatform({ location: { hostname: 'x' }, CrazyGames: { SDK: { ...fake, environment: 'disabled' } } })).name === 'web', 'environment=disabled (вне CrazyGames) — обычный веб');
