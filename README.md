@@ -65,6 +65,15 @@ node tools/screenshots.cjs
 - язык — из `SDK.user.systemInfo.locale` (по умолчанию английский); «Поделиться» скрыта.
 - CrazyGames не принимает архивы: `npm run single` собирает всю игру в один `dist-single/index.html`, его и загружайте.
 
+**ВКонтакте (мини-приложение / VK Игры).** Та же сборка. Внутри ВК игра узнаёт себя по параметрам запуска (`vk_app_id` и подпись `sign` в адресе) и подгружает VK Bridge отдельным файлом; вне ВК он не грузится (см. `src/platform.js`). Что сделано:
+- `VKWebAppInit` при запуске;
+- реклама между уровнями — `VKWebAppShowNativeAds` (interstitial), по тем же правилам частоты, звук на время показа выключен;
+- прогресс — `VKWebAppStorageGet/Set` (привязан к аккаунту ВК), сливается с местным;
+- язык — из `vk_language`; «Поделиться» скрыта;
+- `VKWebAppViewHide/Restore` — пауза и продолжение.
+
+Адрес приложения в настройках ВК можно указать прямо на GitHub Pages — он обновляется сам после каждого слияния в `main`.
+
 **GitHub Pages — постоянный адрес.** Каждое изменение `main` проверяется (`npm test`) и публикуется на https://moodrustam-tech.github.io/chain-reaction-game/ (`.github/workflows/pages.yml`). Если игра запущена на itch.io, «Поделиться» ведёт на этот адрес (`src/config.js`), потому что адрес файла игры на itch.io меняется с каждой сборкой. Для работы Pages репозиторий должен быть публичным, а в Settings → Pages источником выбран «GitHub Actions».
 
 **Обновление через butler.** `npm run publish:itch` собирает игру и загружает `dist/` в канал `html5` страницы `rustam-mood/chain-reaction` утилитой [butler](https://itch.io/docs/butler/). Нужны установленный `butler` и ключ itch.io в переменной окружения `BUTLER_API_KEY`. butler обновляет ту же загрузку и загружает только изменения. Но адрес файла игры на itch.io содержит номер сборки (`html-classic.itch.zone/html/<загрузка>-<сборка>/`), поэтому ссылки «Поделиться» после обновления указывают на прошлую сборку; без номера сборки адрес не открывается. После первой загрузки через butler отметьте её «This file will be played in the browser» и удалите загруженный вручную архив.

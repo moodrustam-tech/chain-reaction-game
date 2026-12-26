@@ -14,6 +14,7 @@
     "single": "vite build && node tools/single-file.mjs"
   },
   "dependencies": {
+    "@vkontakte/vk-bridge": "^3.1.0",
     "matter-js": "^0.20.0"
   },
   "devDependencies": {

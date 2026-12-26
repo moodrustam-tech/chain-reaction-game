@@ -322,6 +322,37 @@ async function winLevel(page, idx) {
       await ctx.close();
     }
 
+    console.log('ВКонтакте (поддельный VK Bridge):');
+    {
+      const { ctx, page, errors } = await newPage(browser, { viewport: { width: 390, height: 844 } }, () => {
+        window.__vk = [];
+        const store = {};
+        window.vkBridge = {
+          subscribe: (f) => { window.__vkEvent = (type) => f({ detail: { type } }); },
+          send: async (m, d) => {
+            window.__vk.push(m);
+            if (m === 'VKWebAppCheckNativeAds' || m === 'VKWebAppShowNativeAds') return { result: true };
+            if (m === 'VKWebAppStorageSet') { store[d.key] = d.value; return { result: true }; }
+            if (m === 'VKWebAppStorageGet') return { keys: d.keys.map((k) => ({ key: k, value: store[k] || '' })) };
+            return { result: true };
+          },
+        };
+      });
+      await page.goto(URL + '?vk_app_id=1&vk_language=en&vk_platform=desktop_web&sign=test');
+      await page.waitForFunction(() => window.__game && window.__game.platform.name === 'vk');
+      check(await page.evaluate(() => window.__vk[0] === 'VKWebAppInit' && document.documentElement.lang === 'en'), 'VKWebAppInit, язык из vk_language');
+      await page.evaluate(() => { const g = window.__game; g.openLevel(0, g.LEVELS[0].solution); g.startRun(); });
+      await page.waitForSelector('.card.win', { timeout: 30000 });
+      await page.waitForTimeout(3500);
+      check(await page.evaluate(() => window.__vk.includes('VKWebAppStorageSet')), 'победа: прогресс сохранён в хранилище ВК');
+      check(!(await page.$('.win [data-act="share"]')), 'во ВК нет «Поделиться»');
+      await page.evaluate(() => window.__game.openLevel(1));
+      await page.evaluate(() => window.__vkEvent('VKWebAppViewHide'));
+      check(await page.evaluate(() => window.__game.state.paused || window.__game.modals.count > 0), 'ВК свернул приложение — игра на паузе');
+      check(errors.length === 0, 'нет ошибок в консоли' + (errors.length ? ': ' + errors.join(' | ') : ''));
+      await ctx.close();
+    }
+
     console.log('Телефон:');
     {
       const { ctx, page, errors } = await newPage(browser, { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 3 }, () => {

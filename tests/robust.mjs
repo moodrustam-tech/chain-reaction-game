@@ -433,6 +433,47 @@ export async function run(check) {
     check(isCrazyHost({ hostname: 'games.crazygames.com' }) && isCrazyHost({ hostname: 'x.y' }, 'https://www.crazygames.com/game/chain-reaction') && !isCrazyHost({ hostname: 'notcrazygames.com' }) && !isCrazyHost({ hostname: 'moodrustam-tech.github.io' }, ''), 'домен CrazyGames распознаётся, похожие чужие — нет');
   }
 
+  // ---------- Площадка: ВКонтакте ----------
+  console.log('ВКонтакте (VK Bridge на подделке):');
+  {
+    const { vkPlatform, vkLaunchParams, detectPlatform } = await import('../src/platform.js');
+    const calls = [];
+    const store = {};
+    const subs = [];
+    const sub = (e) => subs.forEach((f) => f(e));
+    let adsAvailable = true;
+    const bridge = {
+      subscribe: (f) => { subs.push(f); },
+      send: async (m, d) => {
+        calls.push(m);
+        if (m === 'VKWebAppCheckNativeAds') return { result: adsAvailable };
+        if (m === 'VKWebAppShowNativeAds') return { result: true };
+        if (m === 'VKWebAppStorageSet') { store[d.key] = d.value; return { result: true }; }
+        if (m === 'VKWebAppStorageGet') return { keys: d.keys.map((k) => ({ key: k, value: store[k] || '' })) };
+        return { result: true };
+      },
+    };
+    check(vkLaunchParams({ search: '?vk_app_id=123&vk_language=ua&sign=abc' }).lang === 'ua' && vkLaunchParams({ search: '?vk_app_id=123' }) === null && vkLaunchParams({ search: '' }) === null, 'ВК распознаётся по параметрам запуска (vk_app_id и подпись)');
+    const det = await detectPlatform({ location: { hostname: 'x', search: '?vk_app_id=1&vk_language=en&sign=s' }, vkBridge: bridge });
+    check(det.name === 'vk' && calls[0] === 'VKWebAppInit' && det.lang === 'en' && !det.canShare, 'VKWebAppInit при запуске, язык из vk_language, без «Поделиться»');
+    check(vkPlatform(bridge, { lang: 'ua' }).lang === 'uk' && vkPlatform(bridge, { lang: 'kz' }).lang === 'kk', 'коды языков ВК (ua, kz) приводятся к обычным');
+    const ev = [];
+    check(await det.interstitial({ onOpen: () => ev.push('open'), onClose: () => ev.push('close') }) && calls.includes('VKWebAppShowNativeAds') && ev.join() === 'open,close', 'реклама между уровнями: игра знает о начале и конце показа');
+    adsAvailable = false; ev.length = 0;
+    check(!(await det.interstitial({ onOpen: () => ev.push('open'), onClose: () => ev.push('close') })) && ev.length === 0, 'нет рекламы — игра не ставится на паузу зря');
+    det.saveCloud({ version: 3, levels: { 1: { stars: 2 } } });
+    await new Promise((r) => setTimeout(r, 0));
+    check((await det.loadCloud()).levels[1].stars === 2, 'прогресс сохраняется в хранилище ВК и читается обратно');
+    store.cr_save = '{битые';
+    check((await det.loadCloud()) === null, 'битые данные хранилища ВК игнорируются');
+    const paused = [];
+    det.onPause((p) => paused.push(p));
+    sub({ detail: { type: 'VKWebAppViewHide' } }); sub({ detail: { type: 'VKWebAppViewRestore' } });
+    check(paused.join() === 'true,false', 'ВК свернул и вернул приложение — пауза и продолжение');
+    const broken = vkPlatform({ send() { throw new Error('нет bridge'); } });
+    check(noThrow(() => { broken.ready(); broken.saveCloud({}); broken.setGameplay(true); }) && !(await broken.interstitial()) && (await broken.loadCloud()) === null, 'сломанный bridge не роняет игру');
+  }
+
   // ---------- Языки ----------
   console.log('Английская версия:');
   {
