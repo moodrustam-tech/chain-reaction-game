@@ -3,3 +3,4 @@ dist
 *.log
 tests/screenshot-*.png
 chain-reaction-web.zip
+dist-single

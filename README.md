@@ -60,7 +60,9 @@ node tools/screenshots.cjs
 - midgame-реклама между уровнями по «Дальше» (те же правила частоты, что на Яндексе), звук на время показа выключен;
 - `happytime()` при прохождении уровня;
 - прогресс сохраняется в `SDK.data` (у вошедших игроков — в их аккаунте) и сливается с местным;
-- язык — из `SDK.user.systemInfo.locale`; «Поделиться» скрыта.
+- звук: игра слушает `game.settings.muteAudio` — когда CrazyGames выключает звук своей кнопкой, игра молчит, а настройки игрока не меняются;
+- язык — из `SDK.user.systemInfo.locale` (по умолчанию английский); «Поделиться» скрыта.
+- CrazyGames не принимает архивы: `npm run single` собирает всю игру в один `dist-single/index.html`, его и загружайте.
 
 **GitHub Pages — постоянный адрес.** Каждое изменение `main` проверяется (`npm test`) и публикуется на https://moodrustam-tech.github.io/chain-reaction-game/ (`.github/workflows/pages.yml`). Если игра запущена на itch.io, «Поделиться» ведёт на этот адрес (`src/config.js`), потому что адрес файла игры на itch.io меняется с каждой сборкой. Для работы Pages репозиторий должен быть публичным, а в Settings → Pages источником выбран «GitHub Actions».
 

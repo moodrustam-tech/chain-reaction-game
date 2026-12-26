@@ -286,7 +286,8 @@ async function winLevel(page, idx) {
         const store = {};
         window.CrazyGames = { SDK: {
           environment: 'crazygames', init: async () => {}, user: { systemInfo: { locale: 'ru-RU' } },
-          game: { loadingStart: () => log('loadingStart'), loadingStop: () => log('loadingStop'), gameplayStart: () => log('start'), gameplayStop: () => log('stop'), happytime: () => log('happy') },
+          game: { loadingStart: () => log('loadingStart'), loadingStop: () => log('loadingStop'), gameplayStart: () => log('start'), gameplayStop: () => log('stop'), happytime: () => log('happy'),
+            settings: { muteAudio: false }, addSettingsChangeListener: (l) => { window.__cgMute = (m) => l({ muteAudio: m }); } },
           ad: { requestAd: (t, cb) => { log('ad'); cb.adStarted(); setTimeout(cb.adFinished, 50); } },
           data: { getItem: (k) => store[k] || null, setItem: (k, v) => { store[k] = v; log('save'); } },
         } };
@@ -302,6 +303,10 @@ async function winLevel(page, idx) {
       await page.waitForSelector('.card.win', { timeout: 30000 });
       check(await page.evaluate(() => window.__cg.includes('happy') && window.__cg.includes('save') && window.__cg.lastIndexOf('stop') > window.__cg.lastIndexOf('start')), 'победа: happytime(), прогресс сохранён, игровой процесс остановлен');
       check(!(await page.$('.win [data-act="share"]')), 'на CrazyGames нет «Поделиться»');
+      await page.evaluate(() => window.__cgMute(true));
+      check(await page.evaluate(() => window.__game.volumes().sfx === 0 && window.__game.volumes().music === 0 && window.__game.progress.settings.sfx > 0), 'CrazyGames выключил звук — игра молчит, настройки игрока не тронуты');
+      await page.evaluate(() => window.__cgMute(false));
+      check(await page.evaluate(() => window.__game.volumes().sfx === window.__game.progress.settings.sfx), 'CrazyGames включил звук — громкость из настроек вернулась');
       check(errors.length === 0, 'нет ошибок в консоли' + (errors.length ? ': ' + errors.join(' | ') : ''));
       await ctx.close();
     }

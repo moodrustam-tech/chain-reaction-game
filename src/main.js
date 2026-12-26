@@ -11,7 +11,7 @@ import { inZones, findOverlaps } from './core/rules.js';
 import { buildHash, resolveLink, normAngle, shareUrl } from './core/share.js';
 import { PORTAL_PAGES } from './config.js';
 import { Renderer, drawPartIcon, canRotate, handleAxis } from './render.js';
-import { sfx, music, unlockAudio, setVolumes, suspendAudio, resumeAudio } from './audio.js';
+import { sfx, music, unlockAudio, setVolumes, getVolumes, suspendAudio, resumeAudio } from './audio.js';
 import { createModals } from './ui/modals.js';
 import { webPlatform, detectPlatform } from './platform.js';
 import { tr, plural, setLang, getLang, pickLang, levelText, chapterText, partText } from './i18n.js';
@@ -55,9 +55,10 @@ let screen = 'title';
 const systemReduced = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null;
 const reducedMotion = () => progress.settings.reducedMotion ?? !!(systemReduced && systemReduced.matches);
 
+let platformMuted = false; // площадка выключила звук своей кнопкой (CrazyGames)
 function applySettings() {
   const s = progress.settings;
-  setVolumes({ sfx: s.sfx, music: s.music });
+  setVolumes({ sfx: platformMuted ? 0 : s.sfx, music: platformMuted ? 0 : s.music });
   const rm = reducedMotion();
   renderer.setReducedMotion(rm);
   titleRenderer.setReducedMotion(rm);
@@ -1132,6 +1133,8 @@ async function initPlatform(p) {
   // CrazyGames требует английский по умолчанию: русский — только если площадка сообщила русский язык игрока
   if (p.name === 'crazygames') { platformLang = p.lang || 'en'; applyLang(); }
   else if (p.lang) { platformLang = p.lang; applyLang(); }
+  // Звук, выключенный площадкой, не трогает громкости в настройках игрока
+  p.onMute((m) => { platformMuted = m; applySettings(); });
   // Пауза от площадки (системное окно, сворачивание) — как пауза игрока
   p.onPause((paused) => {
     if (paused) { suspendAudio(); cancelInput(); if (screen === 'game' && !modals.count) openPause(); }
@@ -1153,6 +1156,7 @@ window.__game = {
   loadLevel, openLevel, startRun, toBuild, share, showScreen, openPause, openSettings, showWin, maybeInterstitial,
   get screen() { return screen; },
   get platform() { return platform; },
+  volumes: () => getVolumes(),
 };
 
 boot();
