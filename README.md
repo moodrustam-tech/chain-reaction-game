@@ -65,6 +65,13 @@ node tools/screenshots.cjs
 - язык — из `SDK.user.systemInfo.locale` (по умолчанию английский); «Поделиться» скрыта.
 - CrazyGames не принимает архивы: `npm run single` собирает всю игру в один `dist-single/index.html`, его и загружайте.
 
+**GameDistribution.** Та же сборка (`npm run zip`). Их SDK (`html5.api.gamedistribution.com`) подключается сам, только когда игра открыта на их хостинге; Game ID берётся из адреса (`html5.gamedistribution.com/<gameId>/`), так что вписывать его в код не нужно. Что сделано:
+- реклама между уровнями — `gdsdk.showAd('interstitial')`, по тем же правилам частоты;
+- `SDK_GAME_PAUSE` / `SDK_GAME_START` — игра на паузе и без звука на время любой их рекламы (и при запуске);
+- «Поделиться» скрыта; прогресс — в localStorage.
+
+**Newgrounds, Game Jolt.** Тот же zip, что для itch.io: SDK площадок не нужен, игра работает как обычный веб.
+
 **ВКонтакте (мини-приложение / VK Игры).** Та же сборка. Внутри ВК игра узнаёт себя по параметрам запуска (`vk_app_id` и подпись `sign` в адресе) и подгружает VK Bridge отдельным файлом; вне ВК он не грузится (см. `src/platform.js`). Что сделано:
 - `VKWebAppInit` при запуске;
 - реклама между уровнями — `VKWebAppShowNativeAds` (interstitial), по тем же правилам частоты, звук на время показа выключен;

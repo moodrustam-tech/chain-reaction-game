@@ -18,6 +18,12 @@
 // - звук: игра слушает game.settings.muteAudio и выключает звук, когда площадка просит;
 // - ссылок наружу нет: «Поделиться» скрыта.
 //
+// GameDistribution (SDK с html5.api.gamedistribution.com, только на их домене; игру разносят по сайтам-партнёрам):
+// - Game ID берётся из адреса игры на их хостинге (html5.gamedistribution.com/<gameId>/);
+// - реклама между уровнями — gdsdk.showAd(); SDK_GAME_PAUSE/SDK_GAME_START — игра на паузе и без звука на время
+//   любой их рекламы (в том числе той, что они показывают при запуске);
+// - ссылок наружу нет: «Поделиться» скрыта; прогресс — в localStorage, как в обычном вебе.
+//
 // ВКонтакте (мини-приложение / VK Игры, VK Bridge — грузится отдельным файлом только внутри ВК):
 // - VKWebAppInit — игра загружена;
 // - реклама между уровнями — VKWebAppShowNativeAds (interstitial), звук на время показа выключен;
@@ -39,6 +45,60 @@ export function webPlatform() {
     async loadCloud() { return null; },
     saveCloud() {},
     onPause() {},
+    onMute() {},
+    celebrate() {},
+  };
+}
+
+export const GD_SDK_URL = 'https://html5.api.gamedistribution.com/main.min.js';
+
+/** Игра на хостинге GameDistribution? Возвращает Game ID из адреса (32 шестнадцатеричных символа) или null */
+export function gdGameId(loc, referrer = '') {
+  const pick = (u) => {
+    try {
+      const url = new URL(u);
+      if (!/(^|\.)gamedistribution\.com$/.test(url.hostname)) return null;
+      const m = url.pathname.match(/\/([0-9a-f]{32})(\/|$)/i);
+      return m ? m[1].toLowerCase() : '';
+    } catch { return null; }
+  };
+  const fromLoc = loc && loc.href ? pick(loc.href) : null;
+  if (fromLoc !== null) return fromLoc || null;
+  const fromRef = referrer ? pick(referrer) : null;
+  return fromRef || null;
+}
+
+/** Адаптер над gdsdk; events — подписка на их события (onEvent из GD_OPTIONS). Проверяется в Node на подделке. */
+export function gdPlatform(sdk, events) {
+  const pauseHandlers = [];
+  let adOpen = false;
+  events((name) => {
+    if (name === 'SDK_GAME_PAUSE') pauseHandlers.forEach((h) => h(true));
+    if (name === 'SDK_GAME_START') pauseHandlers.forEach((h) => h(false));
+  });
+  return {
+    name: 'gamedistribution',
+    canShare: false,
+    lang: null,
+    ready() {},
+    setGameplay() {},
+    async interstitial({ onOpen, onClose } = {}) {
+      if (adOpen || !sdk || typeof sdk.showAd !== 'function') return false;
+      adOpen = true;
+      if (onOpen) onOpen();
+      try {
+        await withTimeout(Promise.resolve(sdk.showAd('interstitial')), 120000);
+        return true;
+      } catch {
+        return false;
+      } finally {
+        adOpen = false;
+        if (onClose) onClose();
+      }
+    },
+    async loadCloud() { return null; },
+    saveCloud() {},
+    onPause(h) { pauseHandlers.push(h); },
     onMute() {},
     celebrate() {},
   };
@@ -315,6 +375,25 @@ export async function detectPlatform(win = globalThis.window) {
     if (YaGames && typeof YaGames.init === 'function') {
       const ysdk = await withTimeout(YaGames.init(), SDK_TIMEOUT_MS);
       return yandexPlatform(ysdk);
+    }
+    // GameDistribution: SDK читает настройки из window.GD_OPTIONS до загрузки скрипта
+    const gdId = win && gdGameId(win.location, win.document && win.document.referrer);
+    if (gdId) {
+      const listeners = [];
+      let ready;
+      const readyP = new Promise((r) => { ready = r; });
+      win.GD_OPTIONS = {
+        gameId: gdId,
+        onEvent: (e) => {
+          const name = e && e.name;
+          if (name === 'SDK_READY') ready();
+          listeners.forEach((l) => l(name));
+        },
+      };
+      if (!win.gdsdk) await loadScript(GD_SDK_URL, SDK_TIMEOUT_MS);
+      await withTimeout(readyP, SDK_TIMEOUT_MS).catch(() => {});
+      if (!win.gdsdk) return webPlatform();
+      return gdPlatform(win.gdsdk, (l) => listeners.push(l));
     }
     // ВКонтакте: bridge — отдельный файл, грузится только внутри ВК
     const vk = win && vkLaunchParams(win.location);
