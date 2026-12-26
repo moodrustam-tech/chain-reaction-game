@@ -8,6 +8,14 @@
 // - во время рекламы звук выключен, игра на паузе;
 // - никаких ссылок наружу: кнопка «Поделиться» на Яндексе скрыта;
 // - прогресс сохраняется и в облако игрока (player.setData), чтобы он переезжал между устройствами.
+//
+// CrazyGames (SDK v3, грузится с sdk.crazygames.com только на их домене):
+// - loadingStart()/loadingStop() — загрузка игры;
+// - gameplayStart()/gameplayStop() — как GameplayAPI Яндекса;
+// - midgame-реклама в естественных паузах (между уровнями), звук на время показа выключен;
+// - happytime() — радостный момент (пройден уровень);
+// - прогресс — в SDK.data: у вошедших игроков он хранится в их аккаунте CrazyGames;
+// - ссылок наружу нет: «Поделиться» скрыта.
 
 const SDK_TIMEOUT_MS = 6000;
 export const CLOUD_DEBOUNCE_MS = 3000; // лимит Яндекса на запись данных игрока — не чаще раза в пару секунд
@@ -23,6 +31,71 @@ export function webPlatform() {
     async loadCloud() { return null; },
     saveCloud() {},
     onPause() {},
+    celebrate() {},
+  };
+}
+
+export const CRAZY_SDK_URL = 'https://sdk.crazygames.com/crazygames-sdk-v3.js';
+const CRAZY_SAVE_KEY = 'cr_save';
+
+// Игра открыта на CrazyGames? (игры там живут во фрейме на их доменах)
+export function isCrazyHost(loc, referrer = '') {
+  const host = (loc && loc.hostname) || '';
+  const re = /(^|\.)crazygames\.(com|net|io)$|(^|\.)1001juegos\.com$/;
+  if (re.test(host)) return true;
+  try { return re.test(new URL(referrer).hostname); } catch { return false; }
+}
+
+/** Адаптер над уже инициализированным CrazyGames.SDK (проверяется в Node на подделке). */
+export function crazyPlatform(sdk) {
+  let gameplay = false;
+  const safe = (fn) => { try { return fn(); } catch { return undefined; } };
+  const sys = safe(() => sdk.user && sdk.user.systemInfo) || {};
+  return {
+    name: 'crazygames',
+    canShare: false,
+    lang: sys.locale || sys.language || null,
+    ready() { safe(() => sdk.game.loadingStop()); },
+    setGameplay(on) {
+      on = !!on;
+      if (on === gameplay) return;
+      gameplay = on;
+      safe(() => (on ? sdk.game.gameplayStart() : sdk.game.gameplayStop()));
+    },
+    interstitial({ onOpen, onClose } = {}) {
+      return new Promise((resolve) => {
+        let opened = false, done = false;
+        const timers = [];
+        const finish = (shown) => {
+          if (done) return;
+          done = true;
+          timers.forEach(clearTimeout);
+          if (opened && onClose) onClose();
+          resolve(!!shown);
+        };
+        const ok = safe(() => {
+          sdk.ad.requestAd('midgame', {
+            adStarted: () => { opened = true; if (onOpen) onOpen(); },
+            adFinished: () => finish(true),
+            adError: () => finish(false),
+          });
+          return true;
+        });
+        if (!ok) finish(false);
+        if (!done) {
+          timers.push(setTimeout(() => { if (!opened) finish(false); }, 8000));
+          timers.push(setTimeout(() => finish(opened), 120000));
+        }
+      });
+    },
+    async loadCloud() {
+      const raw = safe(() => sdk.data && sdk.data.getItem(CRAZY_SAVE_KEY));
+      if (!raw) return null;
+      try { return JSON.parse(raw); } catch { return null; }
+    },
+    saveCloud(data) { safe(() => sdk.data && sdk.data.setItem(CRAZY_SAVE_KEY, JSON.stringify(data))); },
+    onPause() {},
+    celebrate() { safe(() => sdk.game.happytime()); },
   };
 }
 
@@ -144,20 +217,36 @@ export function yandexPlatform(ysdk, { debounceMs = CLOUD_DEBOUNCE_MS } = {}) {
     },
     flushCloud() { if (saveTimer) { clearTimeout(saveTimer); flush(); } },
     onPause(h) { pauseHandlers.push(h); },
+    celebrate() {},
   };
 }
 
 // Определить площадку. Никогда не бросает: при любой ошибке — обычный веб.
 export async function detectPlatform(win = globalThis.window) {
   try {
+    // Яндекс Игры
     let YaGames = win && win.YaGames;
     if (!YaGames && win && isYandexHost(win.location)) {
       await loadScript('/sdk.js', SDK_TIMEOUT_MS);
       YaGames = win.YaGames;
     }
-    if (!YaGames || typeof YaGames.init !== 'function') return webPlatform();
-    const ysdk = await withTimeout(YaGames.init(), SDK_TIMEOUT_MS);
-    return yandexPlatform(ysdk);
+    if (YaGames && typeof YaGames.init === 'function') {
+      const ysdk = await withTimeout(YaGames.init(), SDK_TIMEOUT_MS);
+      return yandexPlatform(ysdk);
+    }
+    // CrazyGames
+    let crazy = win && win.CrazyGames && win.CrazyGames.SDK;
+    if (!crazy && win && isCrazyHost(win.location, win.document && win.document.referrer)) {
+      await loadScript(CRAZY_SDK_URL, SDK_TIMEOUT_MS);
+      crazy = win.CrazyGames && win.CrazyGames.SDK;
+    }
+    if (crazy && typeof crazy.init === 'function') {
+      await withTimeout(Promise.resolve(crazy.init()), SDK_TIMEOUT_MS);
+      if (crazy.environment === 'disabled') return webPlatform();
+      try { crazy.game.loadingStart(); } catch { /* старый SDK */ }
+      return crazyPlatform(crazy);
+    }
+    return webPlatform();
   } catch {
     return webPlatform();
   }

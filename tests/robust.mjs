@@ -389,6 +389,41 @@ export async function run(check) {
     check(webPlatform().canShare, 'в обычном вебе «Поделиться» есть');
   }
 
+  // ---------- Площадка: CrazyGames ----------
+  console.log('CrazyGames (SDK на подделке):');
+  {
+    const { crazyPlatform, detectPlatform, isCrazyHost } = await import('../src/platform.js');
+    const calls = [];
+    const store = new Map();
+    const fake = {
+      environment: 'crazygames',
+      init: async () => calls.push('init'),
+      user: { systemInfo: { locale: 'en-US' } },
+      game: {
+        loadingStart: () => calls.push('loadingStart'), loadingStop: () => calls.push('loadingStop'),
+        gameplayStart: () => calls.push('start'), gameplayStop: () => calls.push('stop'), happytime: () => calls.push('happy'),
+      },
+      ad: { requestAd: (type, cb) => { calls.push('ad:' + type); cb.adStarted(); setTimeout(cb.adFinished, 5); } },
+      data: { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, v) },
+    };
+    const det = await detectPlatform({ location: { hostname: 'x' }, CrazyGames: { SDK: fake } });
+    check(det.name === 'crazygames' && calls.join() === 'init,loadingStart', `SDK инициализирован, загрузка начата (${calls.join()})`);
+    calls.length = 0;
+    det.ready(); det.setGameplay(true); det.setGameplay(true); det.setGameplay(false); det.celebrate();
+    check(calls.join() === 'loadingStop,start,stop,happy', `loadingStop, gameplayStart/Stop без повторов, happytime (${calls.join()})`);
+    const ev = [];
+    check(await det.interstitial({ onOpen: () => ev.push('open'), onClose: () => ev.push('close') }) && calls.includes('ad:midgame') && ev.join() === 'open,close', 'midgame-реклама: игра знает о начале и конце показа');
+    check(!det.canShare && det.lang === 'en-US', 'на CrazyGames нет «Поделиться», язык берётся из SDK');
+    det.saveCloud({ version: 3, levels: { 1: { stars: 3 } } });
+    check((await det.loadCloud()).levels[1].stars === 3, 'прогресс сохраняется в SDK.data и читается обратно');
+    store.set('cr_save', '{битые');
+    check((await det.loadCloud()) === null, 'битые данные SDK.data игнорируются');
+    const broken = crazyPlatform({ game: {}, ad: { requestAd() { throw new Error('нет рекламы'); } } });
+    check(noThrow(() => { broken.ready(); broken.setGameplay(true); broken.celebrate(); broken.saveCloud({}); }) && !(await broken.interstitial()) && (await broken.loadCloud()) === null, 'SDK без функций или с ошибками не роняет игру');
+    check((await detectPlatform({ location: { hostname: 'x' }, CrazyGames: { SDK: { ...fake, environment: 'disabled' } } })).name === 'web', 'environment=disabled (вне CrazyGames) — обычный веб');
+    check(isCrazyHost({ hostname: 'games.crazygames.com' }) && isCrazyHost({ hostname: 'x.y' }, 'https://www.crazygames.com/game/chain-reaction') && !isCrazyHost({ hostname: 'notcrazygames.com' }) && !isCrazyHost({ hostname: 'moodrustam-tech.github.io' }, ''), 'домен CrazyGames распознаётся, похожие чужие — нет');
+  }
+
   // ---------- Языки ----------
   console.log('Английская версия:');
   {
