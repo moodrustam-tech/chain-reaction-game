@@ -1028,6 +1028,7 @@ function frame(now) {
       if (ev === 'win') {
         state.result.record = progress.complete(level().id, state.result.stars);
         winsThisSession++;
+        platform.celebrate();
         if (state.levelIdx === 0) progress.setTutorialDone();
       }
       if (ev === 'fail') {

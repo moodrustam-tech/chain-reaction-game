@@ -278,6 +278,34 @@ async function winLevel(page, idx) {
       await ctx.close();
     }
 
+    console.log('CrazyGames (поддельный SDK):');
+    {
+      const { ctx, page, errors } = await newPage(browser, { viewport: { width: 390, height: 844 } }, () => {
+        window.__cg = [];
+        const log = (c) => window.__cg.push(c);
+        const store = {};
+        window.CrazyGames = { SDK: {
+          environment: 'crazygames', init: async () => {}, user: { systemInfo: { locale: 'ru-RU' } },
+          game: { loadingStart: () => log('loadingStart'), loadingStop: () => log('loadingStop'), gameplayStart: () => log('start'), gameplayStop: () => log('stop'), happytime: () => log('happy') },
+          ad: { requestAd: (t, cb) => { log('ad'); cb.adStarted(); setTimeout(cb.adFinished, 50); } },
+          data: { getItem: (k) => store[k] || null, setItem: (k, v) => { store[k] = v; log('save'); } },
+        } };
+      });
+      await page.goto(URL);
+      await page.waitForFunction(() => window.__game && window.__game.platform.name === 'crazygames');
+      await page.waitForFunction(() => window.__cg.includes('loadingStop'));
+      check(true, 'SDK инициализирован, loadingStop() после загрузки');
+      await page.evaluate(() => window.__game.openLevel(0));
+      await page.waitForFunction(() => window.__cg.includes('start'));
+      check(true, 'на экране уровня — gameplayStart()');
+      await page.evaluate(() => { const g = window.__game; g.openLevel(0, g.LEVELS[0].solution); g.startRun(); });
+      await page.waitForSelector('.card.win', { timeout: 30000 });
+      check(await page.evaluate(() => window.__cg.includes('happy') && window.__cg.includes('save') && window.__cg.lastIndexOf('stop') > window.__cg.lastIndexOf('start')), 'победа: happytime(), прогресс сохранён, игровой процесс остановлен');
+      check(!(await page.$('.win [data-act="share"]')), 'на CrazyGames нет «Поделиться»');
+      check(errors.length === 0, 'нет ошибок в консоли' + (errors.length ? ': ' + errors.join(' | ') : ''));
+      await ctx.close();
+    }
+
     console.log('Телефон:');
     {
       const { ctx, page, errors } = await newPage(browser, { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 3 }, () => {
