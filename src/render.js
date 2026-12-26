@@ -1,6 +1,7 @@
 // Отрисовка мира из примитивов Canvas 2D в стиле «цветной картон» (docs/ART_DIRECTION.md).
 import { WORLD_W, WORLD_H, FLOOR_Y } from './core/sim.js';
 import { PARTS, FAN_RANGE, FAN_WIDTH, MAGNET_RANGE, CONVEYOR_SPEED, isPartType } from './core/parts.js';
+import { tr } from './i18n.js';
 import { PALETTE as P, PART_COLORS as PC, THEMES } from './ui/palette.js';
 
 const MAX_PARTICLES = 260; // потолок частиц: на слабом телефоне конфетти не должно ронять FPS
@@ -654,7 +655,7 @@ export class Renderer {
     ctx.setLineDash([]);
     const fs = Math.max(15, 13 / this.scale);
     ctx.font = `800 ${fs}px ${FONT}`;
-    const label = 'ЦЕЛЬ';
+    const label = tr('ЦЕЛЬ', 'GOAL');
     const tw = ctx.measureText(label).width + fs * 1.1;
     const lx = Math.min(WORLD_W - tw - 6, Math.max(6, x + w / 2 - tw / 2));
     const ly = Math.max(6, y - fs * 1.7);

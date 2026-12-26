@@ -389,6 +389,29 @@ export async function run(check) {
     check(webPlatform().canShare, 'в обычном вебе «Поделиться» есть');
   }
 
+  // ---------- Языки ----------
+  console.log('Английская версия:');
+  {
+    const i18n = await import('../src/i18n.js');
+    const { CHAPTERS } = await import('../src/core/levels.js');
+    check(LEVELS.every((l) => i18n.LEVELS_EN[l.id] && ['name', 'task', 'hint'].every((k) => typeof i18n.LEVELS_EN[l.id][k] === 'string' && i18n.LEVELS_EN[l.id][k].length > 2)), 'у каждого уровня есть английские название, задание и подсказка');
+    check(CHAPTERS.every((c) => i18n.CHAPTERS_EN[c.id] && i18n.CHAPTERS_EN[c.id].name), 'у каждой главы есть английское название');
+    check(PART_ORDER.every((t) => i18n.PARTS_EN[t] && i18n.PARTS_EN[t].name && i18n.PARTS_EN[t].about), 'у каждой детали есть английские название и описание');
+    const cyr = /[А-Яа-яЁё]/;
+    check(!Object.values(i18n.LEVELS_EN).some((l) => cyr.test(l.name + l.task + l.hint)), 'в английских текстах уровней нет кириллицы');
+    check(i18n.pickLang(null, 'ru', []) === 'ru' && i18n.pickLang(null, 'tr', []) === 'en' && i18n.pickLang(null, 'kk', []) === 'ru' && i18n.pickLang(null, null, ['en-US']) === 'en' && i18n.pickLang(null, null, ['uk-UA']) === 'ru' && i18n.pickLang(null, null, []) === 'ru', 'язык: русский для ru/kk/uk/be, английский для остальных, по умолчанию русский');
+    check(i18n.pickLang('en', 'ru', ['ru']) === 'en' && i18n.pickLang('ru', 'en', ['en']) === 'ru', 'выбор игрока в настройках важнее языка площадки и браузера');
+    i18n.setLang('en');
+    check(i18n.plural(1, 'деталь', 'детали', 'деталей', 'part', 'parts') === 'part' && i18n.plural(3, 'деталь', 'детали', 'деталей', 'part', 'parts') === 'parts', 'английское множественное число');
+    check(i18n.levelText(LEVELS[0], 'name') === 'First Step' && i18n.tr('да', 'yes') === 'yes', 'тексты переключаются на английский');
+    i18n.setLang('ru');
+    check(i18n.levelText(LEVELS[0], 'name') === LEVELS[0].name && i18n.plural(5, 'деталь', 'детали', 'деталей', 'part', 'parts') === 'деталей', 'и обратно на русский');
+    const { st } = memStore();
+    const p = createProgress(st);
+    p.setSetting('lang', 'en'); check(p.settings.lang === 'en', 'язык сохраняется в настройках');
+    p.setSetting('lang', 'de'); check(p.settings.lang === null, 'неизвестный язык — автоматический выбор');
+  }
+
   // ---------- Палитра ----------
   console.log('Палитра и доступность:');
   {

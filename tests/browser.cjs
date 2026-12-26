@@ -26,7 +26,7 @@ async function waitForServer() {
 }
 
 async function newPage(browser, opts = {}, init) {
-  const ctx = await browser.newContext(opts);
+  const ctx = await browser.newContext({ locale: 'ru-RU', ...opts }); // по умолчанию — русский браузер
   const page = await ctx.newPage();
   const errors = [];
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
@@ -239,6 +239,42 @@ async function winLevel(page, idx) {
       await page.waitForFunction(() => window.__game);
       await page.waitForTimeout(300);
       check(await page.evaluate(() => window.__game.platform.name === 'web') && await page.isVisible('#scr-title') && errors.length === 0, 'SDK с ошибкой — игра работает как обычный веб');
+      await ctx.close();
+    }
+
+    console.log('Английская версия:');
+    {
+      const { ctx, page, errors } = await newPage(browser, { viewport: { width: 390, height: 844 }, locale: 'en-US' });
+      await page.goto(URL);
+      await page.waitForFunction(() => window.__game);
+      check((await page.textContent('#btn-play')).includes('Play') && (await page.textContent('.tagline')).includes('Place the parts'), 'браузер на английском — титул на английском');
+      check(await page.evaluate(() => document.documentElement.lang === 'en' && document.title === 'Chain Reaction'), 'язык страницы и заголовок — английские');
+      await page.evaluate(() => window.__game.showScreen('levels'));
+      check((await page.textContent('#chapters')).includes('Workshop') && !(/[А-Яа-яЁё]/.test(await page.textContent('#scr-levels'))), 'выбор уровня без кириллицы');
+      await page.evaluate(() => window.__game.openLevel(0));
+      const gameText = await page.evaluate(() => document.getElementById('scr-game').innerText);
+      check(gameText.includes('First Step') && gameText.includes('Start') && !/[А-Яа-яЁё]/.test(gameText), `экран уровня без кириллицы (${gameText.replace(/\s+/g, ' ').slice(0, 80)})`);
+      await page.evaluate(() => { const g = window.__game; g.openLevel(0, g.LEVELS[0].solution); g.startRun(); });
+      await page.waitForSelector('.card.win', { timeout: 30000 });
+      check(!/[А-Яа-яЁё]/.test(await page.textContent('.card.win')), 'окно победы без кириллицы');
+      await page.evaluate(() => { window.__game.modals.closeAll(); window.__game.openSettings(); });
+      check(!/[А-Яа-яЁё]/.test((await page.textContent('.card.settings')).replace(/RU|EN/g, '')), 'настройки без кириллицы');
+      await page.click('.settings [data-lang="ru"]');
+      check(await page.evaluate(() => document.documentElement.lang === 'ru') && (await page.textContent('.card.settings')).includes('Настройки'), 'переключатель в настройках меняет язык на лету');
+      await page.goto(URL); // без хэша уровня — на титул
+      await page.waitForFunction(() => window.__game);
+      check((await page.textContent('#btn-play')).includes('Продолжить'), 'выбранный язык сохраняется после перезагрузки');
+      check(errors.length === 0, 'нет ошибок в консоли' + (errors.length ? ': ' + errors.join(' | ') : ''));
+      await ctx.close();
+    }
+    {
+      const { ctx, page, errors } = await newPage(browser, { viewport: { width: 390, height: 844 }, locale: 'ru-RU' }, () => {
+        window.YaGames = { init: async () => ({ environment: { i18n: { lang: 'en' } }, features: {}, adv: { showFullscreenAdv() {} }, getPlayer: async () => null, on() {} }) };
+      });
+      await page.goto(URL);
+      await page.waitForFunction(() => window.__game && window.__game.platform.name === 'yandex');
+      await page.waitForFunction(() => document.documentElement.lang === 'en');
+      check((await page.textContent('#btn-play')).includes('Play') && errors.length === 0, 'на Яндекс Играх язык берётся из SDK (en при русском браузере)');
       await ctx.close();
     }
 
