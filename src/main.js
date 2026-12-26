@@ -1129,7 +1129,9 @@ function boot() {
 async function initPlatform(p) {
   platform = p;
   document.body.dataset.platform = p.name;
-  if (p.lang) { platformLang = p.lang; applyLang(); }
+  // CrazyGames требует английский по умолчанию: русский — только если площадка сообщила русский язык игрока
+  if (p.name === 'crazygames') { platformLang = p.lang || 'en'; applyLang(); }
+  else if (p.lang) { platformLang = p.lang; applyLang(); }
   // Пауза от площадки (системное окно, сворачивание) — как пауза игрока
   p.onPause((paused) => {
     if (paused) { suspendAudio(); cancelInput(); if (screen === 'game' && !modals.count) openPause(); }

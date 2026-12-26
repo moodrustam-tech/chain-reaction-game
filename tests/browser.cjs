@@ -306,6 +306,18 @@ async function winLevel(page, idx) {
       await ctx.close();
     }
 
+    {
+      // CrazyGames без языка игрока, браузер на русском — игра всё равно на английском (требование площадки)
+      const { ctx, page, errors } = await newPage(browser, { viewport: { width: 390, height: 844 }, locale: 'ru-RU' }, () => {
+        window.CrazyGames = { SDK: { environment: 'crazygames', init: async () => {}, user: {}, game: { loadingStart() {}, loadingStop() {}, gameplayStart() {}, gameplayStop() {}, happytime() {} }, ad: { requestAd() {} }, data: { getItem: () => null, setItem() {} } } };
+      });
+      await page.goto(URL);
+      await page.waitForFunction(() => window.__game && window.__game.platform.name === 'crazygames');
+      await page.waitForFunction(() => document.documentElement.lang === 'en');
+      check((await page.textContent('#btn-play')).includes('Play') && errors.length === 0, 'на CrazyGames по умолчанию английский, даже в русском браузере');
+      await ctx.close();
+    }
+
     console.log('Телефон:');
     {
       const { ctx, page, errors } = await newPage(browser, { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 3 }, () => {
