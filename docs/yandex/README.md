@@ -4,6 +4,8 @@
 Перед загрузкой сверьте размеры с текущими требованиями консоли разработчика.
 
 ## Файлы
+Русская карточка — файлы в этой папке, английская — в `en/` (`node tools/store-assets.cjs en`, `node tools/store-video.cjs en`).
+
 - `icon-512.png` — иконка 512×512
 - `cover-800x470.png` — обложка 800×470
 - `*-landscape-1920x1080.png` — скриншоты для компьютера
@@ -34,3 +36,23 @@
 
 ## Возраст
 0+ (без насилия, без чатов и покупок)
+
+## Английская карточка (English)
+
+**Title:** Chain Reaction
+
+**Short description:** Place the parts, press Start and watch your machine come to life
+
+**Description:**
+A physics puzzle about clever contraptions. Every level has a goal: roll the ball into the basket, press the button or wake up the sleepy cat. Place planks, dominoes, trampolines, fans, conveyor belts and magnets, press Start and watch the chain reaction unfold.
+
+— 40 levels in five chapters: Workshop, Garden, Wind Tower, Factory, Observatory
+— every chapter brings a new part
+— fewer parts, more stars
+— hints when you get stuck
+— your progress is saved and syncs between devices
+— easy to play with a finger on your phone or a mouse on your computer
+
+**How to play:** Drag parts from the panel onto the light area of the field. Rotate them with the round handle or the rotate buttons. When your machine is ready, press Start. Didn't work? Press Reset, adjust the parts and try again.
+
+**SEO description:** Chain Reaction is a free online physics puzzle. Place planks, dominoes and trampolines, start the machine and beat 40 levels right in your browser.

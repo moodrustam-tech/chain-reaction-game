@@ -20,6 +20,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   music: 0.5, // громкость музыки 0..1
   vibration: true,
   reducedMotion: null, // null — как в системе (prefers-reduced-motion), иначе true/false
+  lang: null, // null — автоматически (площадка, браузер), иначе 'ru' | 'en'
 });
 
 export function defaultSave() {
@@ -66,6 +67,7 @@ function validate(d) {
   out.settings.music = vol(s.music, DEFAULT_SETTINGS.music);
   out.settings.vibration = typeof s.vibration === 'boolean' ? s.vibration : DEFAULT_SETTINGS.vibration;
   out.settings.reducedMotion = typeof s.reducedMotion === 'boolean' ? s.reducedMotion : null;
+  out.settings.lang = s.lang === 'ru' || s.lang === 'en' ? s.lang : null;
   out.tutorialDone = !!d.tutorialDone;
   return out;
 }

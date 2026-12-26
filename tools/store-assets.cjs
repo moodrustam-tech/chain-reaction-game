@@ -1,10 +1,13 @@
 // Материалы для карточки игры на площадках: иконка, обложка, скриншоты.
-// Запуск: npm run build && node tools/store-assets.cjs → docs/yandex/
+// Запуск: npm run build && node tools/store-assets.cjs [en] → docs/yandex/ (английская версия — docs/yandex/en/)
 const { spawn } = require('node:child_process');
 const path = require('node:path');
 const { chromium } = require('playwright');
 const PORT = 4181, URL = `http://localhost:${PORT}/`;
-const OUT = path.join(__dirname, '..', 'docs', 'yandex');
+const LANG = process.argv[2] === 'en' ? 'en' : 'ru';
+const OUT = path.join(__dirname, '..', 'docs', 'yandex', LANG === 'en' ? 'en' : '');
+require('node:fs').mkdirSync(OUT, { recursive: true });
+const LOGO = LANG === 'en' ? ['Chain', 'Reaction'] : ['Цепная', 'реакция'];
 const SAVE = JSON.stringify({ version: 3, levels: Object.fromEntries([1, 2, 17, 16, 3, 9, 18, 8, 10, 20, 19, 4, 5].map((id, i) => [id, { stars: 3 - (i % 3 === 2 ? 1 : 0) }])), settings: { sfx: 0.8, music: 0.5, vibration: true, reducedMotion: null }, tutorialDone: true });
 
 async function wait() { for (let i = 0; i < 100; i++) { try { if ((await fetch(URL)).ok) return; } catch {} await new Promise((r) => setTimeout(r, 100)); } throw new Error('preview'); }
@@ -16,7 +19,7 @@ async function wait() { for (let i = 0; i < 100; i++) { try { if ((await fetch(U
   try {
     await wait();
     // Иконка 512×512 и обложка 800×470 — отдельная страница в стиле игры
-    const art = await browser.newPage({ viewport: { width: 800, height: 470 } });
+    const art = await browser.newPage({ viewport: { width: 800, height: 470 }, locale: LANG === 'en' ? 'en-US' : 'ru-RU' });
     await art.goto(URL);
     await art.waitForFunction(() => window.__game);
     const css = await art.evaluate(() => [...document.styleSheets].map((s) => { try { return [...s.cssRules].map((r) => r.cssText).join('\n'); } catch { return ''; } }).join('\n'));
@@ -30,7 +33,7 @@ async function wait() { for (let i = 0; i < 100; i++) { try { if ((await fetch(U
         .dom i:nth-child(1){transform:rotate(-28deg);transform-origin:bottom right}.dom i:nth-child(2){transform:rotate(-14deg);transform-origin:bottom right}
         .dom b{display:block;width:46px;height:46px;border-radius:50%;background:#E6457A;border:4px solid #1F2340;margin-left:10px}
       </style></head><body>
-        <h1 class="logo" style="margin-top:-${kind === 'icon' ? 60 : 50}px">${kind === 'icon' ? '<span class="logo-a">Цепная</span><span class="logo-b">реакция</span>' : '<span class="logo-a">Цепная</span><span class="logo-b">реакция</span>'}</h1>
+        <h1 class="logo" style="margin-top:-${kind === 'icon' ? 60 : 50}px"><span class="logo-a">${LOGO[0]}</span><span class="logo-b">${LOGO[1]}</span></h1>
         <div class="dom"><i></i><i></i><i></i><i></i><b></b></div></body></html>`);
       await art.evaluate(() => document.fonts.ready);
       await art.waitForTimeout(300);
@@ -39,7 +42,7 @@ async function wait() { for (let i = 0; i < 100; i++) { try { if ((await fetch(U
     await art.close();
     // Скриншоты игры: альбом 1920×1080 и портрет 1080×1920
     for (const [suffix, vp, scale] of [['landscape-1920x1080', { width: 1280, height: 720 }, 1.5], ['portrait-1080x1920', { width: 540, height: 960 }, 2]]) {
-      const ctx = await browser.newContext({ viewport: vp, deviceScaleFactor: scale });
+      const ctx = await browser.newContext({ viewport: vp, deviceScaleFactor: scale, locale: LANG === 'en' ? 'en-US' : 'ru-RU' });
       const page = await ctx.newPage();
       await page.addInitScript((s) => { try { localStorage.setItem('cr_save', s); } catch {} }, SAVE);
       await page.goto(URL);

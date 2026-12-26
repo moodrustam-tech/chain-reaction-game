@@ -14,6 +14,12 @@ import { Renderer, drawPartIcon, canRotate, handleAxis } from './render.js';
 import { sfx, music, unlockAudio, setVolumes, suspendAudio, resumeAudio } from './audio.js';
 import { createModals } from './ui/modals.js';
 import { webPlatform, detectPlatform } from './platform.js';
+import { tr, plural, setLang, getLang, pickLang, levelText, chapterText, partText } from './i18n.js';
+
+const pn = (t) => partText(PARTS, t, 'name');
+const pa = (t) => partText(PARTS, t, 'about');
+const lt = (l, k) => levelText(l, k);
+const ct = (c, k) => chapterText(c, k);
 
 const $ = (id) => document.getElementById(id);
 const icon = (name, cls = '') => `<svg class="i ${cls}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
@@ -61,6 +67,44 @@ function applySettings() {
 if (systemReduced && systemReduced.addEventListener) systemReduced.addEventListener('change', applySettings);
 applySettings();
 
+// ---------- Язык ----------
+// Настройка игрока → язык площадки (Яндекс Игры) → язык браузера
+let platformLang = null;
+const browserLangs = () => (typeof navigator !== 'undefined' && (navigator.languages || [navigator.language])) || [];
+function currentLangChoice() { return pickLang(progress.settings.lang, platformLang, browserLangs()); }
+
+// Статичные тексты из index.html: русский — в разметке, английский — в data-en*
+function applyStaticTexts() {
+  const en = getLang() === 'en';
+  document.documentElement.lang = getLang();
+  document.title = tr('Цепная реакция', 'Chain Reaction');
+  for (const el of document.querySelectorAll('[data-en]')) {
+    if (el.dataset.ru === undefined) el.dataset.ru = el.textContent;
+    el.textContent = en ? el.dataset.en : el.dataset.ru;
+  }
+  for (const [attr, data] of [['aria-label', 'enAria'], ['title', 'enTitle']]) {
+    for (const el of document.querySelectorAll(`[data-${attr === 'aria-label' ? 'en-aria' : 'en-title'}]`)) {
+      const key = data === 'enAria' ? 'ruAria' : 'ruTitle';
+      if (el.dataset[key] === undefined) el.dataset[key] = el.getAttribute(attr) || '';
+      el.setAttribute(attr, en ? el.dataset[data] : el.dataset[key]);
+    }
+  }
+}
+
+// Сменить язык на лету: перерисовать всё, где есть текст
+function applyLang(next = currentLangChoice()) {
+  const changed = next !== getLang();
+  setLang(next);
+  applyStaticTexts();
+  if (!changed || typeof state === 'undefined' || !state.level) return;
+  refreshLevelTexts();
+  buildInventory();
+  updateUI();
+  if (screen === 'title') updateTitle();
+  if (screen === 'levels') renderLevels();
+}
+setLang(currentLangChoice());
+
 function vibrate(pattern) {
   if (!progress.settings.vibration) return;
   try { if (navigator.vibrate) navigator.vibrate(pattern); } catch { /* не везде разрешено */ }
@@ -88,9 +132,9 @@ function showScreen(name) {
 function updateTitle() {
   const anyDone = LEVELS.some((l) => progress.isDone(l.id));
   const idx = continueIdx();
-  $('play-label').textContent = anyDone ? `Продолжить · ${levelNum(idx)}` : 'Играть';
+  $('play-label').textContent = anyDone ? `${tr('Продолжить', 'Continue')} · ${levelNum(idx)}` : tr('Играть', 'Play');
   const total = progress.totalStars();
-  $('title-stars').innerHTML = total ? `<span class="pill">${icon('star')} ${total} из ${LEVELS.length * 3}</span>` : '';
+  $('title-stars').innerHTML = total ? `<span class="pill">${icon('star')} ${total} ${tr('из', 'of')} ${LEVELS.length * 3}</span>` : '';
 }
 
 function continueIdx() {
@@ -113,19 +157,19 @@ function renderLevels() {
     const cards = items.map(({ l, i }) => {
       const st = progress.stars(l.id);
       if (!isUnlocked(i)) {
-        return `<button class="btn lvl locked" disabled aria-label="Уровень ${levelNum(i)} закрыт: пройди предыдущий">${icon('lock')}<span class="lvl-num" aria-hidden="true">${levelNum(i)}</span></button>`;
+        return `<button class="btn lvl locked" disabled aria-label="${tr(`Уровень ${levelNum(i)} закрыт: пройди предыдущий`, `Level ${levelNum(i)} is locked: finish the previous one`)}">${icon('lock')}<span class="lvl-num" aria-hidden="true">${levelNum(i)}</span></button>`;
       }
-      const label = `Уровень ${levelNum(i)}, ${esc(l.name)}${st ? `, звёзд: ${st} из 3` : ', не пройден'}`;
-      return `<button class="btn lvl ${st ? 'done' : ''} ${i === cur && !st ? 'current' : ''}" data-i="${i}" aria-label="${label}" title="${esc(l.name)}">
+      const label = tr(`Уровень ${levelNum(i)}, ${esc(lt(l, 'name'))}${st ? `, звёзд: ${st} из 3` : ', не пройден'}`, `Level ${levelNum(i)}, ${esc(lt(l, 'name'))}${st ? `, ${st} of 3 stars` : ', not completed'}`);
+      return `<button class="btn lvl ${st ? 'done' : ''} ${i === cur && !st ? 'current' : ''}" data-i="${i}" aria-label="${label}" title="${esc(lt(l, 'name'))}">
         <span class="lvl-num">${levelNum(i)}</span>${starsHtml(st)}</button>`;
     }).join('');
-    return `<section class="chapter" data-theme="${ch.theme}" aria-label="Глава ${ch.id}: ${ch.name}">
+    return `<section class="chapter" data-theme="${ch.theme}" aria-label="${tr('Глава', 'Chapter')} ${ch.id}: ${ct(ch, 'name')}">
       <div class="chapter-head">
         <div class="chapter-badge" aria-hidden="true">${ch.id}</div>
-        <div><div class="chapter-name">${ch.name}</div><div class="chapter-about">${ch.about}</div></div>
-        <div class="chapter-meta"><div>${icon('star')} ${stars}/${items.length * 3}</div><div class="chapter-about">${done} из ${items.length}</div></div>
+        <div><div class="chapter-name">${ct(ch, 'name')}</div><div class="chapter-about">${ct(ch, 'about')}</div></div>
+        <div class="chapter-meta"><div>${icon('star')} ${stars}/${items.length * 3}</div><div class="chapter-about">${done} ${tr('из', 'of')} ${items.length}</div></div>
       </div>
-      <div class="progress" role="progressbar" aria-label="Звёзды главы" aria-valuemin="0" aria-valuemax="${items.length * 3}" aria-valuenow="${stars}"><i style="width:${pct}%"></i></div>
+      <div class="progress" role="progressbar" aria-label="${tr('Звёзды главы', 'Chapter stars')}" aria-valuemin="0" aria-valuemax="${items.length * 3}" aria-valuenow="${stars}"><i style="width:${pct}%"></i></div>
       <div class="level-grid">${cards}</div>
     </section>`;
   }).join('');
@@ -161,15 +205,20 @@ function loadLevel(idx, parts = [], fromLink = false) {
   hideSheet();
   buildInventory();
   afterBuild();
+  refreshLevelTexts();
   const ch = chapterOf(level());
-  $('level-meta').textContent = `Глава ${ch.id} · ${ch.name} · ${levelNum(idx)} из ${LEVELS.length}`;
-  $('level-name').textContent = level().name;
-  $('task').textContent = level().task;
-  $('level-task').textContent = level().task;
   $('task').classList.remove('dim');
   state.fromLink = fromLink && parts.length > 0;
-  if (state.fromLink) toast('Конструкция из ссылки загружена — жми «Пуск»', 4000);
+  if (state.fromLink) toast(tr('Конструкция из ссылки загружена — жми «Пуск»', 'The machine from the link is loaded — press Start'), 4000);
   if (screen === 'game') music.play(ch.theme);
+}
+
+function refreshLevelTexts() {
+  const ch = chapterOf(level());
+  $('level-meta').textContent = `${tr('Глава', 'Chapter')} ${ch.id} · ${ct(ch, 'name')} · ${levelNum(state.levelIdx)} ${tr('из', 'of')} ${LEVELS.length}`;
+  $('level-name').textContent = lt(level(), 'name');
+  $('task').textContent = lt(level(), 'task');
+  $('level-task').textContent = lt(level(), 'task');
 }
 
 // Уровень, где деталь встречается впервые, коротко её представляет (кроме обучения на уровне 1)
@@ -179,8 +228,8 @@ function showNewPart(idx) {
   const type = Object.keys(firstUse).find((t) => firstUse[t] === idx && idx > 0);
   if (!type || progress.isDone(LEVELS[idx].id)) return;
   showSheet(`<div class="newpart"><canvas width="56" height="56" aria-hidden="true"></canvas>
-    <div><h3 id="sheet-title">Новая деталь: ${esc(PARTS[type].name)}</h3><p>${esc(PARTS[type].about)}</p></div></div>
-    <div class="row"><button class="btn btn-go" data-act="ok">${icon('check')}Понятно</button></div>`, () => hideSheet());
+    <div><h3 id="sheet-title">${tr('Новая деталь', 'New part')}: ${esc(pn(type))}</h3><p>${esc(pa(type))}</p></div></div>
+    <div class="row"><button class="btn btn-go" data-act="ok">${icon('check')}${tr('Понятно', 'Got it')}</button></div>`, () => hideSheet());
   drawPartIcon($('sheet').querySelector('canvas'), type, 56);
 }
 
@@ -215,7 +264,7 @@ function startRun() {
   if (state.mode !== 'build' || state.paused) return;
   cancelInput();
   if (state.invalid.size) {
-    toast('Детали со значком ✕ пересекаются с чем-то или стоят вне светлой зоны');
+    toast(tr('Детали со значком ✕ пересекаются с чем-то или стоят вне светлой зоны', 'Parts marked ✕ overlap something or are outside the light area'));
     sfx.denied();
     vibrate([20, 40, 20]);
     return;
@@ -272,13 +321,13 @@ function buildInventory() {
     const b = document.createElement('button');
     b.className = 'btn inv';
     b.dataset.type = type;
-    b.title = `${PARTS[type].name}: перетащи на поле или нажми`;
+    b.title = `${pn(type)}: ${tr('перетащи на поле или нажми', 'drag onto the field or tap')}`;
     const c = document.createElement('canvas');
     drawPartIcon(c, type, 44);
     b.appendChild(c);
     const name = document.createElement('span');
     name.className = 'inv-name';
-    name.textContent = PARTS[type].name;
+    name.textContent = pn(type);
     b.appendChild(name);
     const cnt = document.createElement('span');
     cnt.className = 'count';
@@ -306,14 +355,14 @@ function updateUI() {
     const left = leftOf(t);
     b.querySelector('.count').textContent = left;
     b.classList.toggle('empty', left <= 0);
-    b.setAttribute('aria-label', `${PARTS[t].name}, осталось ${left}`);
+    b.setAttribute('aria-label', `${pn(t)}, ${tr('осталось', 'left:')} ${left}`);
   }
   updateTools();
   const run = $('btn-run');
   const running = state.mode === 'run';
-  run.innerHTML = running ? `${icon('reset')}<span>Сброс</span>` : `${icon('play')}<span>Пуск</span>`;
+  run.innerHTML = running ? `${icon('reset')}<span>${tr('Сброс', 'Reset')}</span>` : `${icon('play')}<span>${tr('Пуск', 'Start')}</span>`;
   run.classList.toggle('reset', running);
-  run.setAttribute('aria-label', running ? 'Сброс: вернуться к стройке' : 'Пуск: запустить машину');
+  run.setAttribute('aria-label', running ? tr('Сброс: вернуться к стройке', 'Reset: back to building') : tr('Пуск: запустить машину', 'Start: run the machine'));
   if (!running) run.classList.remove('pulse');
   updateTutorial();
 }
@@ -350,13 +399,13 @@ function showFail() {
   // Насколько близко «герой» подошёл к цели: близкий промах мотивирует попробовать ещё раз
   const miss = state.sim ? state.sim.closest : Infinity;
   const near = miss < 90;
-  const title = near ? 'Почти! Совсем чуть-чуть' : 'Цепочка остановилась';
-  const close = near ? `<p class="near">До цели не хватило ${missLabel(miss)}.</p>` : '';
+  const title = near ? tr('Почти! Совсем чуть-чуть', 'So close! Just a little more') : tr('Цепочка остановилась', 'The chain stopped');
+  const close = near ? `<p class="near">${tr(`До цели не хватило ${missLabel(miss)}.`, `Missed the goal by ${missLabel(miss)}.`)}</p>` : '';
   showSheet(`<h3 id="sheet-title">${title}</h3>${close}
-    <p>${soft ? esc(level().hint) : 'Поправь детали и запусти ещё раз.'}</p>
+    <p>${soft ? esc(lt(level(), 'hint')) : tr('Поправь детали и запусти ещё раз.', 'Adjust the parts and try again.')}</p>
     <div class="row">
-      <button class="btn btn-go" data-act="fix">${icon('reset')}Поправить</button>
-      ${soft && canGhost ? `<button class="btn" data-act="ghost">${icon('hint')}Показать место</button>` : ''}
+      <button class="btn btn-go" data-act="fix">${icon('reset')}${tr('Поправить', 'Adjust')}</button>
+      ${soft && canGhost ? `<button class="btn" data-act="ghost">${icon('hint')}${tr('Показать место', 'Show the spot')}</button>` : ''}
     </div>`, (act) => {
     if (act === 'fix') toBuild();
     if (act === 'ghost') { toBuild(); revealGhost(); }
@@ -366,7 +415,7 @@ function showFail() {
 // Промах в понятных словах: мир 800 единиц, считаем 10 единиц за «сантиметр»
 function missLabel(d) {
   const cm = Math.max(1, Math.round(d / 10));
-  return cm <= 2 ? 'пары сантиметров' : `${cm} ${plural(cm, 'сантиметра', 'сантиметров', 'сантиметров')}`;
+  return cm <= 2 ? tr('пары сантиметров', 'a hair') : `${cm} ${plural(cm, 'сантиметра', 'сантиметров', 'сантиметров', 'centimetre', 'centimetres')}`;
 }
 
 // Анонс следующего уровня на экране победы: новая деталь или просто название
@@ -377,18 +426,18 @@ function nextTeaser(nextIdx) {
   for (let i = 0; i < nextIdx; i++) for (const t of Object.keys(LEVELS[i].inventory)) seen.add(t);
   const fresh = Object.keys(next.inventory).find((t) => !seen.has(t));
   if (fresh) {
-    return `<div class="teaser"><span class="teaser-tag">Дальше</span>Новая деталь — <b>${esc(PARTS[fresh].name)}</b></div>`;
+    return `<div class="teaser"><span class="teaser-tag">${tr('Дальше', 'Next')}</span>${tr('Новая деталь', 'New part')} — <b>${esc(pn(fresh))}</b></div>`;
   }
-  return `<div class="teaser"><span class="teaser-tag">Дальше</span>«${esc(next.name)}»</div>`;
+  return `<div class="teaser"><span class="teaser-tag">${tr('Дальше', 'Next')}</span>«${esc(lt(next, 'name'))}»</div>`;
 }
 
 function showHint() {
   const canGhost = state.ghostCount < level().solution.length;
-  showSheet(`<h3 id="sheet-title">Подсказка</h3>
-    <p>${esc(level().hint)}</p>
+  showSheet(`<h3 id="sheet-title">${tr('Подсказка', 'Hint')}</h3>
+    <p>${esc(lt(level(), 'hint'))}</p>
     <div class="row">
-      <button class="btn btn-go" data-act="ok">${icon('check')}Понятно</button>
-      ${canGhost ? `<button class="btn" data-act="ghost">${icon('hint')}${state.ghostCount ? 'Ещё одно место' : 'Показать место'}</button>` : ''}
+      <button class="btn btn-go" data-act="ok">${icon('check')}${tr('Понятно', 'Got it')}</button>
+      ${canGhost ? `<button class="btn" data-act="ghost">${icon('hint')}${state.ghostCount ? tr('Ещё одно место', 'One more spot') : tr('Показать место', 'Show the spot')}</button>` : ''}
     </div>`, (act) => {
     hideSheet();
     if (act === 'ghost') { if (state.mode === 'run') toBuild(); revealGhost(); }
@@ -400,7 +449,7 @@ function revealGhost() {
   state.ghostCount = Math.min(level().solution.length, state.ghostCount + 1);
   updateTutorial();
   const g = level().solution[state.ghostCount - 1];
-  toast(`Пунктир — место для детали «${PARTS[g.type].name}»`, 3000);
+  toast(tr(`Пунктир — место для детали «${pn(g.type)}»`, `The dotted outline shows where the ${pn(g.type).toLowerCase()} goes`), 3000);
 }
 
 // ---------- Окна ----------
@@ -409,18 +458,18 @@ function openPause() {
   cancelInput();
   state.paused = true;
   updateTools();
-  modals.open(`<h2>Пауза</h2>
-    <p class="muted">${esc(level().name)} · уровень ${levelNum(state.levelIdx)}</p>
+  modals.open(`<h2>${tr('Пауза', 'Paused')}</h2>
+    <p class="muted">${esc(lt(level(), 'name'))} · ${tr('уровень', 'level')} ${levelNum(state.levelIdx)}</p>
     <div class="stack">
-      <button class="btn btn-go btn-block" data-act="resume" data-autofocus>${icon('play')}Продолжить</button>
-      <button class="btn btn-block" data-act="clear">${icon('reset')}Начать уровень заново</button>
+      <button class="btn btn-go btn-block" data-act="resume" data-autofocus>${icon('play')}${tr('Продолжить', 'Resume')}</button>
+      <button class="btn btn-block" data-act="clear">${icon('reset')}${tr('Начать уровень заново', 'Restart level')}</button>
       <div class="row">
-        <button class="btn" data-act="levels">${icon('levels')}Уровни</button>
-        <button class="btn" data-act="settings">${icon('gear')}Настройки</button>
+        <button class="btn" data-act="levels">${icon('levels')}${tr('Уровни', 'Levels')}</button>
+        <button class="btn" data-act="settings">${icon('gear')}${tr('Настройки', 'Settings')}</button>
       </div>
-      <button class="btn btn-ghost btn-block" data-act="home">${icon('home')}Главное меню</button>
+      <button class="btn btn-ghost btn-block" data-act="home">${icon('home')}${tr('Главное меню', 'Main menu')}</button>
     </div>`, {
-    cls: 'pause', label: 'Пауза',
+    cls: 'pause', label: tr('Пауза', 'Paused'),
     onClose: () => { state.paused = false; last = performance.now(); updateTools(); },
     onAction(act) {
       sfx.tap();
@@ -448,22 +497,27 @@ function settingsHtml() {
     <output for="set-${key}">${Math.round(s[key] * 100)}</output></div>`;
   const sw = (key, ic, label, on) => `<div class="setting">${icon(ic)}<span class="label" id="lbl-${key}">${label}</span>
     <button class="btn switch" role="switch" data-act="toggle" data-key="${key}" aria-checked="${on}" aria-labelledby="lbl-${key}"></button></div>`;
-  return `<h2>Настройки</h2>
-    <button class="btn btn-icon btn-ghost card-close" data-act="close" aria-label="Закрыть">${icon('close')}</button>
-    ${range('sfx', 'sound', 'Звуки')}
-    ${range('music', 'music', 'Музыка')}
-    ${sw('vibration', 'vibe', 'Вибрация', s.vibration)}
-    ${sw('reducedMotion', 'motion', 'Меньше движения', reducedMotion())}
+  return `<h2>${tr('Настройки', 'Settings')}</h2>
+    <button class="btn btn-icon btn-ghost card-close" data-act="close" aria-label="${tr('Закрыть', 'Close')}">${icon('close')}</button>
+    ${range('sfx', 'sound', tr('Звуки', 'Sounds'))}
+    ${range('music', 'music', tr('Музыка', 'Music'))}
+    ${sw('vibration', 'vibe', tr('Вибрация', 'Vibration'), s.vibration)}
+    ${sw('reducedMotion', 'motion', tr('Меньше движения', 'Reduce motion'), reducedMotion())}
+    <div class="setting">${icon('globe')}<span class="label" id="lbl-lang">${tr('Язык', 'Language')}</span>
+      <div class="seg" role="group" aria-labelledby="lbl-lang">
+        <button class="btn seg-btn" data-act="lang" data-lang="ru" aria-pressed="${getLang() === 'ru'}" lang="ru">RU</button>
+        <button class="btn seg-btn" data-act="lang" data-lang="en" aria-pressed="${getLang() === 'en'}" lang="en">EN</button>
+      </div></div>
     <div class="stack">
-      <button class="btn btn-go btn-block" data-act="close">${icon('check')}Готово</button>
-      <button class="btn btn-ghost btn-block" data-act="reset">Сбросить прогресс…</button>
+      <button class="btn btn-go btn-block" data-act="close">${icon('check')}${tr('Готово', 'Done')}</button>
+      <button class="btn btn-ghost btn-block" data-act="reset">${tr('Сбросить прогресс…', 'Reset progress…')}</button>
     </div>
-    ${progress.readOnly ? '<p class="muted">Прогресс сохранён более новой версией игры и здесь не меняется.</p>' : ''}`;
+    ${progress.readOnly ? `<p class="muted">${tr('Прогресс сохранён более новой версией игры и здесь не меняется.', 'Progress was saved by a newer version of the game and can’t be changed here.')}</p>` : ''}`;
 }
 
 function openSettings() {
   const m = modals.open(settingsHtml(), {
-    cls: 'settings', label: 'Настройки',
+    cls: 'settings', label: tr('Настройки', 'Settings'),
     onAction(act, btn) {
       if (act === 'toggle') {
         const key = btn.dataset.key;
@@ -475,6 +529,13 @@ function openSettings() {
         if (key === 'vibration' && next) vibrate(15);
       }
       if (act === 'reset') confirmReset();
+      if (act === 'lang') {
+        sfx.tap();
+        progress.setSetting('lang', btn.dataset.lang);
+        applyLang();
+        modals.close();
+        openSettings(); // окно настроек — заново, уже на новом языке
+      }
     },
   });
   m.card.addEventListener('input', (e) => {
@@ -491,20 +552,20 @@ function openSettings() {
 }
 
 function confirmReset() {
-  modals.open(`<h2>Сбросить прогресс?</h2>
-    <p>Все звёзды и открытые уровни пропадут. Настройки звука останутся.</p>
+  modals.open(`<h2>${tr('Сбросить прогресс?', 'Reset progress?')}</h2>
+    <p>${tr('Все звёзды и открытые уровни пропадут. Настройки звука останутся.', 'All stars and unlocked levels will be lost. Sound settings will stay.')}</p>
     <div class="row">
-      <button class="btn" data-act="close" data-autofocus>Отмена</button>
-      <button class="btn btn-danger" data-act="yes">Сбросить</button>
+      <button class="btn" data-act="close" data-autofocus>${tr('Отмена', 'Cancel')}</button>
+      <button class="btn btn-danger" data-act="yes">${tr('Сбросить', 'Reset')}</button>
     </div>`, {
-    cls: 'confirm', label: 'Подтверждение сброса',
+    cls: 'confirm', label: tr('Подтверждение сброса', 'Confirm reset'),
     onAction(act) {
       if (act !== 'yes') return;
       progress.reset();
       modals.closeAll();
       loadLevel(0);
       showScreen('title');
-      toast('Прогресс сброшен');
+      toast(tr('Прогресс сброшен', 'Progress reset'));
     },
   });
 }
@@ -520,25 +581,25 @@ function showWin() {
   const chapterDone = !lastLevel && LEVELS[nextIdx].chapter !== level().chapter;
   const { par } = parFor(level());
   const used = state.parts.length;
-  const title = lastLevel ? 'Ты собрал все машины!' : chapterDone ? 'Глава пройдена!' : 'Сработало!';
-  const tip = stars < 3 ? `Для трёх звёзд хватит ${par} ${plural(par, 'детали', 'деталей', 'деталей')}.` : 'Идеально — меньше деталей не бывает.';
-  modals.open(`${record ? '<div class="badge">Новый рекорд</div>' : ''}<h2>${title}</h2>
-    <div class="big-stars" aria-label="Звёзд: ${stars} из 3">${[0, 1, 2].map((i) => `<span class="${i === 1 ? 'mid' : ''}">${icon('star', i < stars ? 'on' : '')}</span>`).join('')}</div>
+  const title = lastLevel ? tr('Ты собрал все машины!', 'You built every machine!') : chapterDone ? tr('Глава пройдена!', 'Chapter complete!') : tr('Сработало!', 'It worked!');
+  const tip = stars < 3 ? tr(`Для трёх звёзд хватит ${par} ${plural(par, 'детали', 'деталей', 'деталей')}.`, `${par} ${plural(par, '', '', '', 'part is', 'parts are')} enough for three stars.`) : tr('Идеально — меньше деталей не бывает.', 'Perfect — you can’t use fewer parts.');
+  modals.open(`${record ? `<div class="badge">${tr('Новый рекорд', 'New record')}</div>` : ''}<h2>${title}</h2>
+    <div class="big-stars" aria-label="${tr(`Звёзд: ${stars} из 3`, `${stars} of 3 stars`)}">${[0, 1, 2].map((i) => `<span class="${i === 1 ? 'mid' : ''}">${icon('star', i < stars ? 'on' : '')}</span>`).join('')}</div>
     <div class="facts">
-      <div class="fact"><b>${secs.toFixed(1)} с</b>время</div>
-      <div class="fact"><b>${used}</b>${plural(used, 'деталь', 'детали', 'деталей')}</div>
+      <div class="fact"><b>${secs.toFixed(1)} ${tr('с', 's')}</b>${tr('время', 'time')}</div>
+      <div class="fact"><b>${used}</b>${plural(used, 'деталь', 'детали', 'деталей', 'part', 'parts')}</div>
     </div>
-    <p class="muted">${tip}${chapterDone ? `<br>Открыта глава «${esc(chapterOf(LEVELS[nextIdx]).name)}».` : ''}</p>
+    <p class="muted">${tip}${chapterDone ? `<br>${tr('Открыта глава', 'Chapter unlocked:')} «${esc(ct(chapterOf(LEVELS[nextIdx]), 'name'))}».` : ''}</p>
     ${lastLevel ? '' : nextTeaser(nextIdx)}
     <div class="stack">
-      ${lastLevel ? `<button class="btn btn-go btn-block btn-xl" data-act="levels">${icon('levels')}К уровням</button>`
-        : `<button class="btn btn-go btn-block btn-xl" data-act="next">Дальше${icon('next')}</button>`}
+      ${lastLevel ? `<button class="btn btn-go btn-block btn-xl" data-act="levels">${icon('levels')}${tr('К уровням', 'To levels')}</button>`
+        : `<button class="btn btn-go btn-block btn-xl" data-act="next">${tr('Дальше', 'Next')}${icon('next')}</button>`}
       <div class="row">
-        <button class="btn" data-act="again">${icon('reset')}Ещё раз</button>
-        ${platform.canShare ? `<button class="btn" data-act="share">${icon('share')}Поделиться</button>` : ''}
+        <button class="btn" data-act="again">${icon('reset')}${tr('Ещё раз', 'Again')}</button>
+        ${platform.canShare ? `<button class="btn" data-act="share">${icon('share')}${tr('Поделиться', 'Share')}</button>` : ''}
       </div>
     </div>`, {
-    cls: 'win', label: 'Уровень пройден', dismissible: false,
+    cls: 'win', label: tr('Уровень пройден', 'Level complete'), dismissible: false,
     onAction(act) {
       sfx.tap();
       if (act === 'next') { modals.closeAll(); maybeInterstitial().then(() => { loadLevel(nextIdx); showScreen('game'); }); }
@@ -555,31 +616,24 @@ function showWin() {
   starEls.forEach((el, i) => { el.style.animationDelay = `${(0.15 + i * 0.25) * delay}s`; });
 }
 
-function plural(n, one, few, many) {
-  const m10 = n % 10, m100 = n % 100;
-  if (m10 === 1 && m100 !== 11) return one;
-  if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return few;
-  return many;
-}
-
 // ---------- Поделиться ----------
 const isPhone = () => matchMedia('(pointer: coarse)').matches;
 
 async function share() {
   const url = shareUrl(location, buildHash(level().id, state.parts), PORTAL_PAGES);
-  const text = `«Цепная реакция», уровень ${levelNum(state.levelIdx)} «${level().name}». Повтори, если сможешь!`;
-  const data = { title: 'Цепная реакция', text, url };
+  const text = tr(`«Цепная реакция», уровень ${levelNum(state.levelIdx)} «${lt(level(), 'name')}». Повтори, если сможешь!`, `Chain Reaction, level ${levelNum(state.levelIdx)} “${lt(level(), 'name')}”. Can you repeat it?`);
+  const data = { title: tr('Цепная реакция', 'Chain Reaction'), text, url };
   if (isPhone() && navigator.share && (!navigator.canShare || navigator.canShare(data))) {
     try { await navigator.share(data); return 'shared'; } catch (e) { if (e && e.name === 'AbortError') return 'aborted'; }
   }
   try {
     await navigator.clipboard.writeText(url);
-    toast('Ссылка скопирована — отправь её другу');
+    toast(tr('Ссылка скопирована — отправь её другу', 'Link copied — send it to a friend'));
     return 'copied';
   } catch {
-    modals.open(`<h2>Поделиться</h2><p>Скопируй ссылку на своё решение:</p>
-      <input class="share-input" readonly value="${esc(url)}" aria-label="Ссылка на решение">
-      <div class="stack"><button class="btn btn-go btn-block" data-act="close">Готово</button></div>`, { cls: 'share', label: 'Поделиться' });
+    modals.open(`<h2>${tr('Поделиться', 'Share')}</h2><p>${tr('Скопируй ссылку на своё решение:', 'Copy the link to your solution:')}</p>
+      <input class="share-input" readonly value="${esc(url)}" aria-label="${tr('Ссылка на решение', 'Link to the solution')}">
+      <div class="stack"><button class="btn btn-go btn-block" data-act="close">${tr('Готово', 'Done')}</button></div>`, { cls: 'share', label: tr('Поделиться', 'Share') });
     const input = document.querySelector('.share-input');
     input.addEventListener('focus', () => input.select());
     input.focus();
@@ -716,7 +770,7 @@ function endDrag(cancelled = false) {
   } else if (d.mode === 'move' && !inZones(level(), p.x, p.y)) {
     if (d.lastValid) { p.x = d.lastValid.x; p.y = d.lastValid.y; }
     else { state.parts.splice(d.index, 1); state.selected = -1; }
-    toast('Детали ставятся только в светлой зоне', 2000);
+    toast(tr('Детали ставятся только в светлой зоне', 'Parts can only go in the light area'), 2000);
   }
   // В историю попадает только реальное изменение
   if (JSON.stringify(d.before) !== JSON.stringify(state.snapshot())) {
@@ -777,8 +831,8 @@ function onInventoryDown(e, type) {
   unlockAudio();
   if (state.paused) return;
   if (state.pending || state.drag) return;
-  if (state.mode !== 'build') { toast('Сначала нажми «Сброс»'); sfx.denied(); return; }
-  if (leftOf(type) <= 0) { toast(`${PARTS[type].name}: больше не осталось`); sfx.denied(); return; }
+  if (state.mode !== 'build') { toast(tr('Сначала нажми «Сброс»', 'Press Reset first')); sfx.denied(); return; }
+  if (leftOf(type) <= 0) { toast(tr(`${pn(type)}: больше не осталось`, `No more ${pn(type).toLowerCase()} parts left`)); sfx.denied(); return; }
   e.preventDefault();
   sfx.pick();
   hideSheet();
@@ -830,7 +884,7 @@ function placeByTap(type, before = state.snapshot()) {
   sfx.place();
   vibrate(10);
   rebuild();
-  if (!tutorialActive()) toast(canRotate(type) ? 'Тащи деталь на место, крути за круглую ручку' : 'Тащи шар на нужное место', 2500);
+  if (!tutorialActive()) toast(canRotate(type) ? tr('Тащи деталь на место, крути за круглую ручку', 'Drag the part into place, turn it with the round handle') : tr('Тащи шар на нужное место', 'Drag the ball where you need it'), 2500);
 }
 
 function findFreeSpot(type) {
@@ -1057,6 +1111,7 @@ document.addEventListener('contextmenu', (e) => { if (!e.target.closest('input')
 
 // ---------- Старт ----------
 function boot() {
+  applyStaticTexts();
   const link = resolveLink(LEVELS, location.hash);
   if (link && (isUnlocked(link.idx) || link.parts.length)) {
     loadLevel(link.idx, link.parts, link.parts.length > 0);
@@ -1073,6 +1128,7 @@ function boot() {
 async function initPlatform(p) {
   platform = p;
   document.body.dataset.platform = p.name;
+  if (p.lang) { platformLang = p.lang; applyLang(); }
   // Пауза от площадки (системное окно, сворачивание) — как пауза игрока
   p.onPause((paused) => {
     if (paused) { suspendAudio(); cancelInput(); if (screen === 'game' && !modals.count) openPause(); }

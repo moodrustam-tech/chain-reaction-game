@@ -431,3 +431,8 @@ input[type='range']:focus-visible { outline: 3px solid var(--focus); outline-off
   }
 }
 .chapter-meta .i { width: 18px; height: 18px; color: var(--star); stroke: var(--star-shade); vertical-align: -3px; }
+
+/* Переключатель языка в настройках */
+.seg { display: flex; gap: var(--s1); }
+.seg-btn { min-width: 56px; padding: 0 var(--s3); font-size: 15px; box-shadow: 0 2px 0 var(--ink); }
+.seg-btn[aria-pressed='true'] { background: var(--go); color: #fff; }

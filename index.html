@@ -35,63 +35,64 @@
         <symbol id="i-music" viewBox="0 0 24 24"><path d="M9 18V5.5l11-2V16"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/></symbol>
         <symbol id="i-vibe" viewBox="0 0 24 24"><rect x="8" y="3.5" width="8" height="17" rx="2"/><path d="M4.5 8v8M19.5 8v8M2 10v4M22 10v4"/></symbol>
         <symbol id="i-motion" viewBox="0 0 24 24"><circle cx="15" cy="12" r="5"/><path d="M3 8.5h5M2 12h4.5M3 15.5h5"/></symbol>
+        <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z"/></symbol>
         <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
       </defs>
     </svg>
 
     <div id="app">
       <!-- Титульный экран: за ним крутится живая цепная реакция -->
-      <section id="scr-title" class="screen" aria-label="Главное меню">
+      <section id="scr-title" class="screen" aria-label="Главное меню" data-en-aria="Main menu">
         <canvas id="title-bg" aria-hidden="true"></canvas>
         <div class="title-top">
-          <h1 class="logo" aria-label="Цепная реакция"><span class="logo-a">Цепная</span><span class="logo-b">реакция</span></h1>
-          <p class="tagline">Расставь детали — запусти машину</p>
+          <h1 class="logo" aria-label="Цепная реакция" data-en-aria="Chain Reaction"><span class="logo-a" data-en="Chain">Цепная</span><span class="logo-b" data-en="Reaction">реакция</span></h1>
+          <p class="tagline" data-en="Place the parts — start the machine">Расставь детали — запусти машину</p>
         </div>
         <div class="title-bottom">
           <button id="btn-play" class="btn btn-go btn-xl"><svg class="i"><use href="#i-play"/></svg><span id="play-label">Играть</span></button>
           <div class="title-row">
-            <button id="btn-levels" class="btn"><svg class="i"><use href="#i-levels"/></svg>Уровни</button>
-            <button id="btn-title-settings" class="btn btn-icon" aria-label="Настройки"><svg class="i"><use href="#i-gear"/></svg></button>
+            <button id="btn-levels" class="btn"><svg class="i"><use href="#i-levels"/></svg><span data-en="Levels">Уровни</span></button>
+            <button id="btn-title-settings" class="btn btn-icon" aria-label="Настройки" data-en-aria="Settings"><svg class="i"><use href="#i-gear"/></svg></button>
           </div>
           <div class="title-stars" id="title-stars"></div>
         </div>
       </section>
 
       <!-- Выбор уровня -->
-      <section id="scr-levels" class="screen" aria-label="Выбор уровня" hidden>
+      <section id="scr-levels" class="screen" aria-label="Выбор уровня" data-en-aria="Level select" hidden>
         <header class="bar">
-          <button class="btn btn-icon" data-act="home" aria-label="Назад в меню"><svg class="i"><use href="#i-back"/></svg></button>
-          <h2 class="bar-title">Уровни</h2>
+          <button class="btn btn-icon" data-act="home" aria-label="Назад в меню" data-en-aria="Back to menu"><svg class="i"><use href="#i-back"/></svg></button>
+          <h2 class="bar-title" data-en="Levels">Уровни</h2>
           <div class="pill" id="levels-stars"></div>
         </header>
         <div class="scroll" id="chapters"></div>
       </section>
 
       <!-- Игра -->
-      <section id="scr-game" class="screen" aria-label="Игра" hidden>
+      <section id="scr-game" class="screen" aria-label="Игра" data-en-aria="Game" hidden>
         <header id="top" class="bar">
-          <button id="btn-pause" class="btn btn-icon" aria-label="Пауза"><svg class="i"><use href="#i-pause"/></svg></button>
+          <button id="btn-pause" class="btn btn-icon" aria-label="Пауза" data-en-aria="Pause"><svg class="i"><use href="#i-pause"/></svg></button>
           <div id="title">
             <div id="level-meta"></div>
             <div id="level-name"></div>
             <div id="level-task"></div>
           </div>
-          <button id="btn-hint" class="btn btn-icon" aria-label="Подсказка"><svg class="i"><use href="#i-hint"/></svg></button>
+          <button id="btn-hint" class="btn btn-icon" aria-label="Подсказка" data-en-aria="Hint"><svg class="i"><use href="#i-hint"/></svg></button>
         </header>
         <main id="stage">
-          <canvas id="game" aria-label="Игровое поле"></canvas>
+          <canvas id="game" aria-label="Игровое поле" data-en-aria="Playing field"></canvas>
           <div id="task" class="chip" role="status"></div>
           <div id="coach" class="coach" hidden role="status"></div>
           <div id="toast" class="toast" hidden role="status" aria-live="polite"></div>
           <div id="sheet" class="sheet" hidden role="dialog" aria-labelledby="sheet-title"></div>
         </main>
-        <aside id="panel" aria-label="Детали и инструменты">
-          <div id="inventory" role="group" aria-label="Детали"></div>
+        <aside id="panel" aria-label="Детали и инструменты" data-en-aria="Parts and tools">
+          <div id="inventory" role="group" aria-label="Детали" data-en-aria="Parts"></div>
           <div id="tools">
-            <button id="btn-undo" class="btn btn-tool" aria-label="Отменить" title="Отменить (Ctrl+Z)" disabled><svg class="i"><use href="#i-undo"/></svg></button>
-            <button id="btn-rot-l" class="btn btn-tool" aria-label="Повернуть влево" title="Повернуть влево (Q)" disabled><svg class="i"><use href="#i-rot-l"/></svg></button>
-            <button id="btn-rot-r" class="btn btn-tool" aria-label="Повернуть вправо" title="Повернуть вправо (E)" disabled><svg class="i"><use href="#i-rot-r"/></svg></button>
-            <button id="btn-del" class="btn btn-tool" aria-label="Убрать деталь" title="Убрать (Delete)" disabled><svg class="i"><use href="#i-trash"/></svg></button>
+            <button id="btn-undo" class="btn btn-tool" aria-label="Отменить" title="Отменить (Ctrl+Z)" data-en-aria="Undo" data-en-title="Undo (Ctrl+Z)" disabled><svg class="i"><use href="#i-undo"/></svg></button>
+            <button id="btn-rot-l" class="btn btn-tool" aria-label="Повернуть влево" title="Повернуть влево (Q)" data-en-aria="Rotate left" data-en-title="Rotate left (Q)" disabled><svg class="i"><use href="#i-rot-l"/></svg></button>
+            <button id="btn-rot-r" class="btn btn-tool" aria-label="Повернуть вправо" title="Повернуть вправо (E)" data-en-aria="Rotate right" data-en-title="Rotate right (E)" disabled><svg class="i"><use href="#i-rot-r"/></svg></button>
+            <button id="btn-del" class="btn btn-tool" aria-label="Убрать деталь" title="Убрать (Delete)" data-en-aria="Remove part" data-en-title="Remove (Delete)" disabled><svg class="i"><use href="#i-trash"/></svg></button>
             <button id="btn-run" class="btn btn-go btn-run"><svg class="i"><use href="#i-play"/></svg><span>Пуск</span></button>
           </div>
         </aside>

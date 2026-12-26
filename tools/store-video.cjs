@@ -1,11 +1,13 @@
 // Ролики геймплея для карточки площадки: 16:9 и 9:16, до 28 с, MP4.
-// Запуск: npm run build && node tools/store-video.cjs → docs/yandex/video-*.mp4 (нужен ffmpeg)
+// Запуск: npm run build && node tools/store-video.cjs [en] → docs/yandex/[en/]video-*.mp4 (нужен ffmpeg)
 const { spawn, execFileSync } = require('node:child_process');
 const path = require('node:path');
 const fs = require('node:fs');
 const { chromium } = require('playwright');
 const PORT = 4182, URL = `http://localhost:${PORT}/`;
-const OUT = path.join(__dirname, '..', 'docs', 'yandex');
+const LANG = process.argv[2] === 'en' ? 'en' : 'ru';
+const OUT = path.join(__dirname, '..', 'docs', 'yandex', LANG === 'en' ? 'en' : '');
+fs.mkdirSync(OUT, { recursive: true });
 const TMP = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'crvid-'));
 
 async function wait() { for (let i = 0; i < 100; i++) { try { if ((await fetch(URL)).ok) return; } catch {} await new Promise((r) => setTimeout(r, 100)); } throw new Error('preview'); }
@@ -38,7 +40,7 @@ async function scene(page) {
   try {
     await wait();
     for (const [name, vp] of [['video-16x9', { width: 1280, height: 720 }], ['video-9x16', { width: 720, height: 1280 }]]) {
-      const ctx = await browser.newContext({ viewport: vp, recordVideo: { dir: TMP, size: vp } });
+      const ctx = await browser.newContext({ viewport: vp, recordVideo: { dir: TMP, size: vp }, locale: LANG === 'en' ? 'en-US' : 'ru-RU' });
       await ctx.addInitScript(() => { try { localStorage.setItem('cr_save', JSON.stringify({ version: 3, levels: { 1: { stars: 3 } }, settings: { sfx: 0, music: 0, vibration: false, reducedMotion: false }, tutorialDone: true })); } catch {} });
       const page = await ctx.newPage();
       await page.goto(URL);
