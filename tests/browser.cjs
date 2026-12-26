@@ -296,9 +296,8 @@ async function winLevel(page, idx) {
       await page.waitForFunction(() => window.__game && window.__game.platform.name === 'crazygames');
       await page.waitForFunction(() => window.__cg.includes('loadingStop'));
       check(true, 'SDK инициализирован, loadingStop() после загрузки');
-      await page.evaluate(() => window.__game.openLevel(0));
       await page.waitForFunction(() => window.__cg.includes('start'));
-      check(true, 'на экране уровня — gameplayStart()');
+      check(await page.evaluate(() => window.__game.screen === 'game' && window.__game.state.levelIdx === 0 && window.__cg.indexOf('start') > window.__cg.indexOf('loadingStop')), 'на CrazyGames игра сразу открывает первый уровень и шлёт gameplayStart() без титула');
       await page.evaluate(() => { const g = window.__game; g.openLevel(0, g.LEVELS[0].solution); g.startRun(); });
       await page.waitForSelector('.card.win', { timeout: 30000 });
       check(await page.evaluate(() => window.__cg.includes('happy') && window.__cg.includes('save') && window.__cg.lastIndexOf('stop') > window.__cg.lastIndexOf('start')), 'победа: happytime(), прогресс сохранён, игровой процесс остановлен');
