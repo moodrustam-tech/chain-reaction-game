@@ -433,6 +433,35 @@ export async function run(check) {
     check(isCrazyHost({ hostname: 'games.crazygames.com' }) && isCrazyHost({ hostname: 'x.y' }, 'https://www.crazygames.com/game/chain-reaction') && !isCrazyHost({ hostname: 'notcrazygames.com' }) && !isCrazyHost({ hostname: 'moodrustam-tech.github.io' }, ''), 'домен CrazyGames распознаётся, похожие чужие — нет');
   }
 
+  // ---------- Площадка: GameDistribution ----------
+  console.log('GameDistribution (SDK на подделке):');
+  {
+    const { gdPlatform, gdGameId, detectPlatform } = await import('../src/platform.js');
+    const id = '0123456789abcdef0123456789abcdef';
+    check(gdGameId({ href: `https://html5.gamedistribution.com/${id}/` }) === id
+      && gdGameId({ href: 'https://partner.example/' }, `https://html5.gamedistribution.com/${id}/?gd_sdk_referrer_url=x`) === id
+      && gdGameId({ href: 'https://moodrustam-tech.github.io/chain-reaction-game/' }) === null
+      && gdGameId({ href: `https://evilgamedistribution.com/${id}/` }) === null, 'Game ID берётся из адреса на хостинге GameDistribution, чужие домены не подходят');
+    let emit = null;
+    const shown = [];
+    const sdk = { showAd: async (t) => { shown.push(t); emit('SDK_GAME_PAUSE'); await new Promise((r) => setTimeout(r, 5)); emit('SDK_GAME_START'); } };
+    const gd = gdPlatform(sdk, (l) => { emit = l; });
+    const paused = [];
+    gd.onPause((p) => paused.push(p));
+    const ev = [];
+    check(await gd.interstitial({ onOpen: () => ev.push('open'), onClose: () => ev.push('close') }) && shown[0] === 'interstitial' && ev.join() === 'open,close', 'реклама между уровнями через showAd(): игра знает о начале и конце');
+    check(paused.join() === 'true,false', 'SDK_GAME_PAUSE / SDK_GAME_START — пауза и продолжение');
+    check(!gd.canShare, 'на GameDistribution нет «Поделиться»');
+    const bad = gdPlatform({ showAd: () => Promise.reject(new Error('нет рекламы')) }, () => {});
+    check(!(await bad.interstitial()) && !(await gdPlatform(null, () => {}).interstitial()), 'ошибка рекламы или нет SDK — игра продолжается');
+    const fakeWin = { location: { href: `https://html5.gamedistribution.com/${id}/`, hostname: 'html5.gamedistribution.com', search: '' }, document: { referrer: '' }, gdsdk: sdk };
+    const det = detectPlatform(fakeWin);
+    await new Promise((r) => setTimeout(r, 0));
+    fakeWin.GD_OPTIONS.onEvent({ name: 'SDK_READY' });
+    const d = await det;
+    check(d.name === 'gamedistribution' && fakeWin.GD_OPTIONS.gameId === id, 'на их хостинге SDK получает Game ID из адреса');
+  }
+
   // ---------- Площадка: ВКонтакте ----------
   console.log('ВКонтакте (VK Bridge на подделке):');
   {

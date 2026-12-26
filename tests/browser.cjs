@@ -322,6 +322,36 @@ async function winLevel(page, idx) {
       await ctx.close();
     }
 
+    console.log('GameDistribution (игра «на их хостинге», поддельный SDK):');
+    {
+      const { ctx, page, errors } = await newPage(browser, { viewport: { width: 390, height: 844 } });
+      const gdId = '0123456789abcdef0123456789abcdef';
+      const gdBase = `https://html5.gamedistribution.com/${gdId}/`;
+      // Их хостинг — это наша сборка по их адресу; их SDK — подделка, которая шлёт те же события
+      await ctx.route('https://html5.gamedistribution.com/**', async (route) => {
+        const path = new globalThis.URL(route.request().url()).pathname.replace(`/${gdId}/`, '');
+        const r = await fetch(URL + path);
+        await route.fulfill({ status: r.status, headers: { 'content-type': r.headers.get('content-type') || 'text/html' }, body: Buffer.from(await r.arrayBuffer()) });
+      });
+      await ctx.route('https://html5.api.gamedistribution.com/main.min.js', (route) => route.fulfill({ contentType: 'text/javascript', body: `
+        window.__gd = [];
+        window.gdsdk = { showAd: (t) => new Promise((res) => { window.__gd.push('ad:' + t); window.GD_OPTIONS.onEvent({ name: 'SDK_GAME_PAUSE' }); setTimeout(() => { window.GD_OPTIONS.onEvent({ name: 'SDK_GAME_START' }); res(); }, 50); }) };
+        window.__gdOptions = JSON.stringify({ gameId: window.GD_OPTIONS.gameId });
+        setTimeout(() => window.GD_OPTIONS.onEvent({ name: 'SDK_READY' }), 10);
+      ` }));
+      await page.goto(gdBase);
+      await page.waitForFunction(() => window.__game && window.__game.platform.name === 'gamedistribution', null, { timeout: 15000 });
+      check(await page.evaluate((id) => JSON.parse(window.__gdOptions).gameId === id, gdId), 'SDK загружен с их адреса и получил Game ID из адреса игры');
+      check(await page.evaluate(() => window.__game.maybeInterstitial && true), 'игра запущена на GameDistribution');
+      const ok = await page.evaluate(async () => window.__game.platform.interstitial({}));
+      check(ok && (await page.evaluate(() => window.__gd.includes('ad:interstitial'))), 'реклама showAd("interstitial") показывается и завершается');
+      await page.evaluate(() => window.__game.openLevel(0));
+      await page.evaluate(() => window.GD_OPTIONS.onEvent({ name: 'SDK_GAME_PAUSE' }));
+      check(await page.evaluate(() => window.__game.state.paused || window.__game.modals.count > 0), 'SDK_GAME_PAUSE во время уровня — игра на паузе');
+      check(errors.length === 0, 'нет ошибок в консоли' + (errors.length ? ': ' + errors.join(' | ') : ''));
+      await ctx.close();
+    }
+
     console.log('ВКонтакте (поддельный VK Bridge):');
     {
       const { ctx, page, errors } = await newPage(browser, { viewport: { width: 390, height: 844 } }, () => {
